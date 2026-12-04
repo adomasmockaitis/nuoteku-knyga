@@ -1,5 +1,6 @@
 export type Language = 'de' | 'lt';
 export type Theme = 'white' | 'sepia' | 'dark';
+export type LayoutMode = 'auto' | 'single' | 'double';
 
 export interface Bilingual {
   de: string;
@@ -71,7 +72,9 @@ export interface TextBlock {
   color?: 'ink' | 'accent' | 'accent2' | 'muted' | 'onAccent';
   fill?: 'none' | 'accentLight' | 'accent2Light' | 'grey';
   minFontScale?: number;
-  listStyle?: 'bullet' | 'dash' | 'number' | 'none';
+  listStyle?: 'bullet' | 'dash' | 'number' | 'bar' | 'none';
+  lineHeight?: number;
+  letterSpacing?: number;
   paragraphs: Paragraph[];
   styles?: InlineStyle[];
 }
@@ -128,7 +131,26 @@ export interface BookPage {
   chapter?: Bilingual;
   background?: 'paper' | 'tinted' | 'image';
   blocks: PageBlock[];
+  meta?: {
+    sourcePhoto?: string;
+    extractedBy?: string;
+    extractedAt?: string;
+    confidence?: number;
+    reviewed?: boolean;
+    notes?: string;
+  };
 }
+
+export interface GlossaryEntry {
+  de: string;
+  lt: string;
+  hint?: Bilingual | string;
+  note?: string;
+  domain?: string;
+  confidence?: number;
+}
+
+export type GlossaryMap = Record<string, GlossaryEntry>;
 
 export interface BookManifestAsset {
   file: string;

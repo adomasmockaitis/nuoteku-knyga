@@ -95,7 +95,7 @@ Das schützt vor Zufallsfunden, Crawlern und neugierigen Besuchern. Die Stärke 
 - Koordinaten aller Blöcke, Overlays und Notizen sind **relativ zur Seite (0.0–1.0)**, Ursprung oben links.
 - Text ist in **Sätze** gegliedert; jeder Satz hat `de`, `lt` und `terms` (Zeichenbereiche in beiden Sprachen + Fachübersetzung). Damit funktionieren Sprechblase (Begriff) und „ganzer Satz“ ohne Laufzeit-KI.
 - Wörter ohne eigenen `term`-Eintrag: Nachschlagen im buchweiten `glossary.json` (Grundform → Übersetzung, Fachgebiet). Kein Treffer → nur Satzübersetzung anbieten.
-- Seitenformat buchweit im Manifest (`pageAspect`, wird an den ersten Fotos gemessen, voraussichtlich ca. 17 × 24 cm).
+- Seitenformat buchweit im Manifest: `pageAspect` = 0.7048 (Buch **A5, 14,8 × 21 cm**, laut Nutzer 05.12.2026).
 
 ## 7. Funktionen
 

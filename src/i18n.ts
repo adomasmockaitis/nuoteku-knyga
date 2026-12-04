@@ -14,6 +14,22 @@ export interface UiStrings {
   pageLabel: string;
   loadingPage: string;
   pageLoadError: string;
+  prevPage: string;
+  nextPage: string;
+  goToPage: string;
+  goToPagePlaceholder: string;
+  pageNotFoundJump: (requested: number, target: number) => string;
+  layoutLabel: string;
+  layoutAuto: string;
+  layoutSingle: string;
+  layoutDouble: string;
+  settings: string;
+  themeLabel: string;
+  translateLabels: string;
+  wholeSentence: string;
+  hideSentence: string;
+  closeBubble: string;
+  emptyPageHint: string;
   themes: Record<Theme, string>;
 }
 
@@ -32,6 +48,23 @@ export const UI_STRINGS: Record<Language, UiStrings> = {
     pageLabel: 'Seite',
     loadingPage: 'Seite wird entschlüsselt …',
     pageLoadError: 'Seite konnte nicht geladen werden.',
+    prevPage: 'Vorherige Seite',
+    nextPage: 'Nächste Seite',
+    goToPage: 'Gehe zu Seite',
+    goToPagePlaceholder: 'S.',
+    pageNotFoundJump: (requested, target) =>
+      `Seite ${requested} nicht vorhanden – springe zu Seite ${target}.`,
+    layoutLabel: 'Seitenlayout',
+    layoutAuto: 'Auto',
+    layoutSingle: '1 Seite',
+    layoutDouble: '2 Seiten',
+    settings: 'Einstellungen',
+    themeLabel: 'Darstellung',
+    translateLabels: 'Beschriftungen übersetzen',
+    wholeSentence: 'Ganzer Satz',
+    hideSentence: 'Satz ausblenden',
+    closeBubble: 'Schließen',
+    emptyPageHint: 'Leere Seite',
     themes: {
       white: 'Hell',
       sepia: 'Sepia',
@@ -52,6 +85,23 @@ export const UI_STRINGS: Record<Language, UiStrings> = {
     pageLabel: 'Puslapis',
     loadingPage: 'Puslapis iššifruojamas …',
     pageLoadError: 'Nepavyko įkelti puslapio.',
+    prevPage: 'Ankstesnis puslapis',
+    nextPage: 'Kitas puslapis',
+    goToPage: 'Eiti į puslapį',
+    goToPagePlaceholder: 'Psl.',
+    pageNotFoundJump: (requested, target) =>
+      `Puslapis ${requested} dar neįtrauktas – peršokama į ${target}.`,
+    layoutLabel: 'Puslapių išdėstymas',
+    layoutAuto: 'Auto',
+    layoutSingle: '1 psl.',
+    layoutDouble: '2 psl.',
+    settings: 'Nustatymai',
+    themeLabel: 'Tema',
+    translateLabels: 'Versti brėžinių užrašus',
+    wholeSentence: 'Visas sakinys',
+    hideSentence: 'Slėpti sakinį',
+    closeBubble: 'Uždaryti',
+    emptyPageHint: 'Tuščias puslapis',
     themes: {
       white: 'Šviesi',
       sepia: 'Sepija',

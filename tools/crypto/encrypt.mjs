@@ -10,7 +10,7 @@ export const PBKDF2_ITERATIONS = 2000000;
 export const SALT_BYTES = 16;
 export const IV_BYTES = 12;
 export const VERIFY_PLAINTEXT = 'nuoteku-knyga-ok';
-export const DEFAULT_PAGE_ASPECT = 0.708;
+export const DEFAULT_PAGE_ASPECT = 0.7048; // A5 14,8 x 21 cm (Nutzer 05.12.2026)
 
 const MIME_TYPES = {
   '.png': 'image/png',

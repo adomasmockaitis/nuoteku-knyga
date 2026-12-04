@@ -113,7 +113,7 @@ describe('Crypto roundtrip (Node encrypt -> Web Crypto decrypt)', () => {
     );
     const manifest = await decryptJson<BookManifest>(manifestPacket, key);
     expect(manifest.pageCount).toBe(1);
-    expect(manifest.pageAspect).toBe(0.708);
+    expect(manifest.pageAspect).toBe(0.7048);
     expect(manifest.pages['0']).toMatch(/^[0-9a-f]{16}\.bin$/);
     expect(manifest.assets['img/p000_demo.png'].type).toBe('image/png');
 

@@ -32,14 +32,10 @@ export function App() {
     );
   }
 
-  const firstPage = manifest.pages['0'] !== undefined
-    ? 0
-    : Number(Object.keys(manifest.pages)[0] ?? 0);
-
   return (
-    <div className="app-shell">
-      <TopBar pageNumber={firstPage} />
-      <PageView pageNumber={firstPage} />
+    <div className="app-shell app-shell--reader">
+      <TopBar />
+      <PageView />
     </div>
   );
 }

@@ -132,7 +132,9 @@
         "color": { "enum": ["ink", "accent", "accent2", "muted", "onAccent"], "default": "ink" },
         "fill": { "enum": ["none", "accentLight", "accent2Light", "grey"], "default": "none", "description": "Hintergrundfläche (z. B. Infokasten)." },
         "minFontScale": { "type": "number", "minimum": 0.6, "maximum": 1, "default": 0.82, "description": "Untergrenze für Auto-Fit." },
-        "listStyle": { "enum": ["bullet", "dash", "number", "none"] },
+        "listStyle": { "enum": ["bullet", "dash", "number", "bar", "none"] },
+        "lineHeight": { "type": "number", "exclusiveMinimum": 0, "default": 1.35, "description": "Zeilenhöhe (Standard 1.35)." },
+        "letterSpacing": { "type": "number", "description": "Zeichenabstand in em." },
         "paragraphs": {
           "type": "array",
           "items": {

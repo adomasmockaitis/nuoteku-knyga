@@ -1,4 +1,4 @@
-import type { BookManifest, BookPage } from '../types/book';
+import type { BookManifest, BookPage, GlossaryEntry, GlossaryMap } from '../types/book';
 import { type BookParams, decryptJson, decryptPacket, verifyKey } from './crypto';
 
 export function bookUrl(name: string): string {
@@ -59,4 +59,31 @@ export async function loadAssetUrl(
   const plain = await decryptPacket(packet, key);
   const blob = new Blob([plain], { type: entry.type });
   return URL.createObjectURL(blob);
+}
+
+export async function loadGlossary(
+  manifest: BookManifest,
+  key: CryptoKey
+): Promise<GlossaryMap | null> {
+  if (!manifest.glossary) return null;
+  const packet = await fetchPacket(manifest.glossary);
+  const raw = await decryptJson<unknown>(packet, key);
+  if (!raw || typeof raw !== 'object') return null;
+
+  const rawObj = raw as Record<string, unknown>;
+  const source =
+    rawObj.entries && typeof rawObj.entries === 'object' && !Array.isArray(rawObj.entries)
+      ? (rawObj.entries as Record<string, unknown>)
+      : rawObj;
+
+  const map: GlossaryMap = {};
+  for (const [id, val] of Object.entries(source)) {
+    if (val && typeof val === 'object') {
+      const entry = val as Partial<GlossaryEntry>;
+      if (typeof entry.de === 'string' && typeof entry.lt === 'string') {
+        map[id] = entry as GlossaryEntry;
+      }
+    }
+  }
+  return map;
 }

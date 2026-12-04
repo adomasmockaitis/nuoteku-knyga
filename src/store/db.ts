@@ -1,9 +1,12 @@
 import { type DBSchema, type IDBPDatabase, openDB } from 'idb';
-import type { Language, Theme } from '../types/book';
+import type { Language, LayoutMode, Theme } from '../types/book';
 
 export interface SettingsMap {
   lang: Language;
   theme: Theme;
+  lastPage: number;
+  layoutMode: LayoutMode;
+  translateLabels: boolean;
 }
 
 interface NkDB extends DBSchema {

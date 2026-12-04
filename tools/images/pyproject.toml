@@ -1,0 +1,19 @@
+[project]
+name = "mama-kniga-images"
+version = "0.1.0"
+description = "Bildpipeline zur Entzerrung und Asset-Freistellung fuer nuoteku-knyga"
+requires-python = ">=3.11"
+dependencies = [
+    "opencv-python-headless>=4.10",
+    "pillow>=10.0",
+    "numpy>=2.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
