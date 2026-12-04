@@ -1,0 +1,30 @@
+# === Buchinhalte im Klartext: NIEMALS committen ===
+raw_scans/
+content_plain/
+assets_plain/
+*.plain.*
+tools/extract/progress.json
+tools/extract/logs/
+
+# === Geheimnisse ===
+.env
+.env.*
+!.env.example
+
+# === Build / Caches ===
+node_modules/
+dist/
+dev-dist/
+.cache/
+.venv/
+__pycache__/
+*.pyc
+coverage/
+playwright-report/
+test-results/
+
+# === System ===
+.DS_Store
+Thumbs.db
+desktop.ini
+.claude/

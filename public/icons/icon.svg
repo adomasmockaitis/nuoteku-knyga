@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Kniga">
+  <rect width="128" height="128" rx="24" fill="#00539F" />
+  <path d="M26 36c0-4 3-7 7-7h25c4 0 6 3 6 7v60c-3-4-7-5-12-5H33c-4 0-7-3-7-7V36z" fill="#FFFFFF" />
+  <path d="M102 36c0-4-3-7-7-7H70c-4 0-6 3-6 7v60c3-4 7-5 12-5h19c4 0 7-3 7-7V36z" fill="#E8F1FA" />
+  <rect x="62" y="34" width="4" height="60" rx="2" fill="#7AB800" />
+</svg>

@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nuoteku-knyga.local/schema/page.schema.json",
+  "title": "Buchseite (nuoteku-knyga)",
+  "description": "Eine Buchseite. Alle Koordinaten relativ zur Seite (0.0–1.0), Ursprung oben links. Liegt im Klartext nur lokal in content_plain/pages/pNNN.json und wird verschlüsselt ausgeliefert.",
+  "type": "object",
+  "required": ["schemaVersion", "page", "blocks"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "page": { "type": "integer", "minimum": 0, "description": "Physische Seitennummer im Buch (Cover = 0)." },
+    "printedNumber": { "type": ["string", "null"], "description": "Gedruckte Seitenzahl, falls abweichend oder römisch; null wenn keine." },
+    "side": { "enum": ["left", "right"], "description": "Lage im aufgeschlagenen Buch." },
+    "chapter": { "$ref": "#/$defs/bilingual", "description": "Kapitelname für Inhaltsverzeichnis/Kopfzeile." },
+    "background": { "enum": ["paper", "tinted", "image"], "default": "paper" },
+    "blocks": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/textBlock" },
+          { "$ref": "#/$defs/imageBlock" },
+          { "$ref": "#/$defs/svgBlock" },
+          { "$ref": "#/$defs/shapeBlock" }
+        ]
+      }
+    },
+    "meta": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sourcePhoto": { "type": "string", "description": "Dateiname des Fotos in raw_scans/ (nur lokal)." },
+        "extractedBy": { "type": "string", "description": "Modell/Werkzeug, z. B. 'agy gemini-4-neon-medium'." },
+        "extractedAt": { "type": "string", "format": "date-time" },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "reviewed": { "type": "boolean", "default": false },
+        "notes": { "type": "string" }
+      }
+    }
+  },
+
+  "$defs": {
+    "bilingual": {
+      "type": "object",
+      "required": ["de", "lt"],
+      "additionalProperties": false,
+      "properties": {
+        "de": { "type": "string" },
+        "lt": { "type": "string" }
+      }
+    },
+
+    "bbox": {
+      "type": "object",
+      "description": "Rechteck relativ zur Seite.",
+      "required": ["x", "y", "w", "h"],
+      "additionalProperties": false,
+      "properties": {
+        "x": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1 },
+        "w": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "h": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+      }
+    },
+
+    "span": {
+      "type": "array",
+      "description": "Zeichenbereich [start, end) im Satztext (UTF-16-Indizes wie in JavaScript).",
+      "items": { "type": "integer", "minimum": 0 },
+      "minItems": 2,
+      "maxItems": 2
+    },
+
+    "term": {
+      "type": "object",
+      "description": "Antippbarer Begriff (Einzelwort oder Mehrwortbegriff) mit kontextgenauer Fachübersetzung.",
+      "required": ["de", "lt"],
+      "additionalProperties": false,
+      "properties": {
+        "de": { "$ref": "#/$defs/span", "description": "Bereich im deutschen Satz." },
+        "lt": { "$ref": "#/$defs/span", "description": "Bereich im litauischen Satz." },
+        "glossaryId": { "type": "string", "description": "Verweis auf glossary.json, z. B. 'nachklaerbecken'." },
+        "deGloss": { "type": "string", "description": "Anzeige im LT-Modus (Grundform DE), falls abweichend vom Glossar." },
+        "ltGloss": { "type": "string", "description": "Anzeige im DE-Modus (Grundform LT), falls abweichend vom Glossar." },
+        "hint": { "$ref": "#/$defs/bilingual", "description": "Optionale Kurz-Erklärung für die Sprechblase." },
+        "technical": { "type": "boolean", "default": true, "description": "true = Fachbegriff (hervorgehoben), false = normales Wort." }
+      }
+    },
+
+    "sentence": {
+      "type": "object",
+      "required": ["id", "de", "lt"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^p\\d{3}-b\\d+-s\\d+$", "description": "z. B. p012-b3-s2" },
+        "de": { "type": "string" },
+        "lt": { "type": "string" },
+        "terms": { "type": "array", "items": { "$ref": "#/$defs/term" }, "default": [] },
+        "continuesFrom": { "type": "string", "description": "Satz-ID der Vorseite, wenn der Satz dort beginnt." },
+        "continuesOn": { "type": "string", "description": "Satz-ID der Folgeseite, wenn der Satz dort weitergeht." }
+      }
+    },
+
+    "inlineStyle": {
+      "type": "object",
+      "description": "Hervorhebungen innerhalb eines Satzes.",
+      "required": ["lang", "span", "style"],
+      "additionalProperties": false,
+      "properties": {
+        "lang": { "enum": ["de", "lt"] },
+        "sentenceId": { "type": "string" },
+        "span": { "$ref": "#/$defs/span" },
+        "style": { "enum": ["bold", "italic", "underline", "sup", "sub", "accent"] }
+      }
+    },
+
+    "textBlock": {
+      "type": "object",
+      "required": ["id", "type", "bbox", "role", "paragraphs"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^b\\d+$" },
+        "type": { "const": "text" },
+        "role": {
+          "enum": ["chapterTitle", "heading", "subheading", "body", "caption", "infobox", "list", "footnote", "pageNumber", "runningHead", "source"],
+          "description": "Bestimmt Standard-Typografie."
+        },
+        "bbox": { "$ref": "#/$defs/bbox" },
+        "columns": { "type": "integer", "minimum": 1, "maximum": 3, "default": 1 },
+        "align": { "enum": ["left", "center", "right", "justify"], "default": "left" },
+        "fontSize": { "type": "number", "description": "Schriftgröße in % der Seitenbreite (cqw), gemessen am Original.", "exclusiveMinimum": 0 },
+        "fontWeight": { "enum": [400, 500, 600, 700] },
+        "color": { "enum": ["ink", "accent", "accent2", "muted", "onAccent"], "default": "ink" },
+        "fill": { "enum": ["none", "accentLight", "accent2Light", "grey"], "default": "none", "description": "Hintergrundfläche (z. B. Infokasten)." },
+        "minFontScale": { "type": "number", "minimum": 0.6, "maximum": 1, "default": 0.82, "description": "Untergrenze für Auto-Fit." },
+        "listStyle": { "enum": ["bullet", "dash", "number", "none"] },
+        "paragraphs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["sentences"],
+            "additionalProperties": false,
+            "properties": {
+              "indent": { "type": "integer", "minimum": 0, "maximum": 3, "default": 0 },
+              "sentences": { "type": "array", "items": { "$ref": "#/$defs/sentence" }, "minItems": 1 }
+            }
+          }
+        },
+        "styles": { "type": "array", "items": { "$ref": "#/$defs/inlineStyle" }, "default": [] }
+      }
+    },
+
+    "label": {
+      "type": "object",
+      "description": "Übersetzbare Beschriftung innerhalb einer Zeichnung. bbox relativ zum Bild-Block, nicht zur Seite.",
+      "required": ["id", "bbox", "de", "lt"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "bbox": { "$ref": "#/$defs/bbox" },
+        "de": { "type": "string" },
+        "lt": { "type": "string" },
+        "fontSize": { "type": "number", "description": "In % der Bildbreite." },
+        "align": { "enum": ["left", "center", "right"], "default": "left" },
+        "rotate": { "type": "number", "default": 0, "description": "Grad, für senkrechte Beschriftungen." },
+        "glossaryId": { "type": "string" }
+      }
+    },
+
+    "imageBlock": {
+      "type": "object",
+      "required": ["id", "type", "kind", "bbox", "asset"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^b\\d+$" },
+        "type": { "const": "image" },
+        "kind": { "enum": ["photo", "drawing"], "description": "photo = Foto (WebP), drawing = Zeichnung mit transparentem Hintergrund (PNG)." },
+        "bbox": { "$ref": "#/$defs/bbox" },
+        "asset": { "type": "string", "pattern": "^img/p\\d{3}_[a-z0-9_]+\\.(webp|png)$", "description": "Pfad relativ zu assets_plain/, z. B. img/p012_klaeranlage.webp" },
+        "crop": { "$ref": "#/$defs/bbox", "description": "Quellausschnitt auf dem entzerrten Seitenfoto (für die Bildpipeline)." },
+        "rotation": { "type": "number", "default": 0, "description": "Feinkorrektur in Grad für die Pipeline." },
+        "darkMode": { "enum": ["invert", "keep", "plate"], "default": "keep", "description": "Darstellung im Dark Mode. Zeichnungen meist 'invert', Fotos 'keep'." },
+        "alt": { "$ref": "#/$defs/bilingual" },
+        "labels": { "type": "array", "items": { "$ref": "#/$defs/label" }, "default": [] }
+      }
+    },
+
+    "svgBlock": {
+      "type": "object",
+      "description": "Nur für sehr einfache Kästchen-/Pfeil-Schemata, 1:1 nachgebaut. Texte stehen zweisprachig in labels; das SVG enthält Platzhalter data-label=\"<id>\".",
+      "required": ["id", "type", "bbox", "svg"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^b\\d+$" },
+        "type": { "const": "svg" },
+        "bbox": { "$ref": "#/$defs/bbox" },
+        "svg": { "type": "string", "description": "SVG-Markup ohne Skripte, Farben nur über currentColor / CSS-Variablen." },
+        "labels": { "type": "array", "items": { "$ref": "#/$defs/label" }, "default": [] }
+      }
+    },
+
+    "shapeBlock": {
+      "type": "object",
+      "description": "Dekorative Elemente (Linien, Farbbalken, Kapitelband).",
+      "required": ["id", "type", "shape", "bbox"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^b\\d+$" },
+        "type": { "const": "shape" },
+        "shape": { "enum": ["rect", "line", "roundedRect"] },
+        "bbox": { "$ref": "#/$defs/bbox" },
+        "fill": { "enum": ["accent", "accent2", "accentLight", "accent2Light", "grey", "none"], "default": "none" },
+        "stroke": { "enum": ["accent", "accent2", "ink", "muted", "none"], "default": "none" },
+        "strokeWidth": { "type": "number", "description": "In % der Seitenbreite." }
+      }
+    }
+  }
+}

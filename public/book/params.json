@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "kdf": "PBKDF2-SHA-256",
+  "iterations": 2000000,
+  "salt": "p1aNy6lsTNzOjqzPZJkB8A=="
+}
