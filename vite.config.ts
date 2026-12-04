@@ -43,12 +43,17 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest,woff,woff2}'],
         globIgnores: ['book/**'],
+        skipWaiting: true,
+        clientsClaim: true,
+        cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
+            // NetworkFirst: online immer die aktuelle Buchversion, offline aus dem Cache.
             urlPattern: /\/book\/.*\.bin$/i,
-            handler: 'CacheFirst',
+            handler: 'NetworkFirst',
             options: {
               cacheName: 'book-packets',
+              networkTimeoutSeconds: 5,
               cacheableResponse: {
                 statuses: [0, 200],
               },
@@ -56,7 +61,7 @@ export default defineConfig({
           },
           {
             urlPattern: /\/book\/params\.json$/i,
-            handler: 'StaleWhileRevalidate',
+            handler: 'NetworkFirst',
             options: {
               cacheName: 'book-params',
               cacheableResponse: {

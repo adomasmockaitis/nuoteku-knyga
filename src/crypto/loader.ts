@@ -8,7 +8,7 @@ export function bookUrl(name: string): string {
 }
 
 export async function fetchParams(): Promise<BookParams> {
-  const res = await fetch(bookUrl('params.json'));
+  const res = await fetch(bookUrl('params.json'), { cache: 'no-cache' });
   if (!res.ok) {
     throw new Error(`Parameter nicht gefunden (${res.status}).`);
   }
@@ -16,7 +16,7 @@ export async function fetchParams(): Promise<BookParams> {
 }
 
 export async function fetchPacket(name: string): Promise<ArrayBuffer> {
-  const res = await fetch(bookUrl(name));
+  const res = await fetch(bookUrl(name), { cache: 'no-cache' }); // immer beim Server nachfragen (ETag), offline greift der Service Worker
   if (!res.ok) {
     throw new Error(`Paket "${name}" konnte nicht geladen werden (${res.status}).`);
   }
