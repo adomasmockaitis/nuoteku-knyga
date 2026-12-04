@@ -3,8 +3,19 @@ import { deriveKey } from '../crypto/crypto';
 import { fetchAndVerify, fetchParams, loadGlossary, loadManifest } from '../crypto/loader';
 import { pageCache } from '../crypto/pageCache';
 import type { BookManifest, GlossaryMap, Language, LayoutMode, Theme } from '../types/book';
+import { useUiStore } from '../ui/uiStore';
 import { getAvailablePages } from '../utils/pagination';
-import { clearAuthKey, getSetting, getStoredAuthKey, saveAuthKey, setSetting } from './db';
+import {
+  type BookmarkEntry,
+  clearAuthKey,
+  deleteBookmark,
+  getAllBookmarks,
+  getSetting,
+  getStoredAuthKey,
+  putBookmark,
+  saveAuthKey,
+  setSetting,
+} from './db';
 
 export type AuthErrorCode = 'wrong_password' | 'missing_book' | 'unknown' | null;
 
@@ -14,6 +25,8 @@ interface AppState {
   theme: Theme;
   layoutMode: LayoutMode;
   translateLabels: boolean;
+  allowTouchDrawing: boolean;
+  bookmarks: BookmarkEntry[];
   currentPage: number | null;
   pageNotice: string | null;
   cryptoKey: CryptoKey | null;
@@ -26,6 +39,9 @@ interface AppState {
   setTheme: (theme: Theme) => void;
   setLayoutMode: (mode: LayoutMode) => void;
   setTranslateLabels: (enabled: boolean) => void;
+  setAllowTouchDrawing: (enabled: boolean) => void;
+  toggleBookmark: (page: number) => void;
+  reloadFromDb: () => Promise<void>;
   setCurrentPage: (page: number) => void;
   setPageNotice: (notice: string | null) => void;
   unlock: (password: string, remember: boolean) => Promise<void>;
@@ -47,12 +63,14 @@ function resolveInitialPage(manifest: BookManifest, savedLastPage: number | unde
   return available[0] ?? 0;
 }
 
-export const useAppStore = create<AppState>((set) => ({
+export const useAppStore = create<AppState>((set, get) => ({
   initialized: false,
   lang: 'de',
   theme: 'white',
   layoutMode: 'auto',
   translateLabels: true,
+  allowTouchDrawing: false,
+  bookmarks: [],
   currentPage: null,
   pageNotice: null,
   cryptoKey: null,
@@ -63,15 +81,25 @@ export const useAppStore = create<AppState>((set) => ({
 
   init: async () => {
     try {
-      const [savedLang, savedTheme, savedLayout, savedTranslateLabels, savedLastPage, storedKey] =
-        await Promise.all([
-          getSetting('lang'),
-          getSetting('theme'),
-          getSetting('layoutMode'),
-          getSetting('translateLabels'),
-          getSetting('lastPage'),
-          getStoredAuthKey(),
-        ]);
+      const [
+        savedLang,
+        savedTheme,
+        savedLayout,
+        savedTranslateLabels,
+        savedAllowTouch,
+        savedLastPage,
+        savedBookmarks,
+        storedKey,
+      ] = await Promise.all([
+        getSetting('lang'),
+        getSetting('theme'),
+        getSetting('layoutMode'),
+        getSetting('translateLabels'),
+        getSetting('allowTouchDrawing'),
+        getSetting('lastPage'),
+        getAllBookmarks(),
+        getStoredAuthKey(),
+      ]);
 
       const lang: Language = savedLang === 'lt' ? 'lt' : 'de';
       const theme: Theme =
@@ -79,8 +107,9 @@ export const useAppStore = create<AppState>((set) => ({
       const layoutMode: LayoutMode =
         savedLayout === 'single' || savedLayout === 'double' ? savedLayout : 'auto';
       const translateLabels = savedTranslateLabels !== false;
+      const allowTouchDrawing = savedAllowTouch === true;
       applyTheme(theme);
-      set({ lang, theme, layoutMode, translateLabels });
+      set({ lang, theme, layoutMode, translateLabels, allowTouchDrawing, bookmarks: savedBookmarks });
 
       if (storedKey) {
         try {
@@ -116,28 +145,92 @@ export const useAppStore = create<AppState>((set) => ({
 
   setLang: (lang) => {
     set({ lang });
-    void setSetting('lang', lang);
+    void setSetting('lang', lang).catch(() => {});
   },
 
   setTheme: (theme) => {
     applyTheme(theme);
     set({ theme });
-    void setSetting('theme', theme);
+    void setSetting('theme', theme).catch(() => {});
   },
 
   setLayoutMode: (layoutMode) => {
     set({ layoutMode });
-    void setSetting('layoutMode', layoutMode);
+    void setSetting('layoutMode', layoutMode).catch(() => {});
   },
 
   setTranslateLabels: (translateLabels) => {
     set({ translateLabels });
-    void setSetting('translateLabels', translateLabels);
+    void setSetting('translateLabels', translateLabels).catch(() => {});
+  },
+
+  setAllowTouchDrawing: (allowTouchDrawing) => {
+    set({ allowTouchDrawing });
+    void setSetting('allowTouchDrawing', allowTouchDrawing).catch(() => {});
+  },
+
+  toggleBookmark: (page) => {
+    const current = get().bookmarks;
+    const exists = current.some((b) => b.page === page);
+    if (exists) {
+      set({ bookmarks: current.filter((b) => b.page !== page) });
+      void deleteBookmark(page).catch(() => {});
+    } else {
+      const entry: BookmarkEntry = { page, createdAt: new Date().toISOString() };
+      const next = [...current, entry].sort((a, b) => a.page - b.page);
+      set({ bookmarks: next });
+      void putBookmark(entry).catch(() => {});
+    }
+  },
+
+  reloadFromDb: async () => {
+    const [
+      savedLang,
+      savedTheme,
+      savedLayout,
+      savedTranslateLabels,
+      savedAllowTouch,
+      savedLastPage,
+      savedBookmarks,
+    ] = await Promise.all([
+      getSetting('lang'),
+      getSetting('theme'),
+      getSetting('layoutMode'),
+      getSetting('translateLabels'),
+      getSetting('allowTouchDrawing'),
+      getSetting('lastPage'),
+      getAllBookmarks(),
+    ]);
+
+    const lang: Language = savedLang === 'lt' ? 'lt' : 'de';
+    const theme: Theme =
+      savedTheme === 'sepia' || savedTheme === 'dark' ? savedTheme : 'white';
+    const layoutMode: LayoutMode =
+      savedLayout === 'single' || savedLayout === 'double' ? savedLayout : 'auto';
+    const translateLabels = savedTranslateLabels !== false;
+    const allowTouchDrawing = savedAllowTouch === true;
+    applyTheme(theme);
+
+    const manifest = get().manifest;
+    const nextCurrentPage =
+      manifest && savedLastPage !== undefined && getAvailablePages(manifest).includes(savedLastPage)
+        ? savedLastPage
+        : get().currentPage;
+
+    set({
+      lang,
+      theme,
+      layoutMode,
+      translateLabels,
+      allowTouchDrawing,
+      bookmarks: savedBookmarks,
+      currentPage: nextCurrentPage,
+    });
   },
 
   setCurrentPage: (page) => {
     set({ currentPage: page, pageNotice: null });
-    void setSetting('lastPage', page);
+    void setSetting('lastPage', page).catch(() => {});
   },
 
   setPageNotice: (pageNotice) => {
@@ -190,6 +283,7 @@ export const useAppStore = create<AppState>((set) => ({
   },
 
   logout: async () => {
+    useUiStore.getState().setDrawingMode(false);
     pageCache.clear();
     await clearAuthKey();
     set({

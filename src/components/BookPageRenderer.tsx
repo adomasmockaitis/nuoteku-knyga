@@ -6,7 +6,9 @@ import {
   useState,
 } from 'react';
 import { UI_STRINGS } from '../i18n';
-import type { BookPage, Language, Sentence, ShapeBlock, Term } from '../types/book';
+import '../styles/reader.css';
+import type { BookPage, ImageBlock, Language, Sentence, ShapeBlock, Term } from '../types/book';
+import { useUiStore } from '../ui/uiStore';
 import { ImageBlockView } from './ImageBlockView';
 import { SvgBlockView } from './SvgBlockView';
 import { COLOR_VAR, TextBlockView } from './TextBlockView';
@@ -19,6 +21,8 @@ export interface BookPageRendererProps {
   translateLabels: boolean;
   activeSentenceId: string | null;
   activeTermKey: string | null;
+  interactive?: boolean;
+  onOpenImage?: (block: ImageBlock, src: string, pageData: BookPage) => void;
   onSelectTerm: (sentence: Sentence, term: Term, anchorEl: HTMLElement, termKey: string) => void;
   onSelectSentence: (sentence: Sentence, event: ReactMouseEvent<HTMLElement>) => void;
   onHoverTermStart?: (
@@ -88,6 +92,8 @@ export function BookPageRenderer({
   translateLabels,
   activeSentenceId,
   activeTermKey,
+  interactive = true,
+  onOpenImage,
   onSelectTerm,
   onSelectSentence,
   onHoverTermStart,
@@ -95,6 +101,9 @@ export function BookPageRenderer({
 }: BookPageRendererProps) {
   const frameRef = useRef<HTMLElement>(null);
   const [containerWidth, setContainerWidth] = useState(0);
+  const pageUnderlay = useUiStore((s) => s.pageUnderlay);
+  const pageOverlay = useUiStore((s) => s.pageOverlay);
+  const drawingMode = useUiStore((s) => s.drawingMode);
 
   useEffect(() => {
     const el = frameRef.current;
@@ -122,6 +131,7 @@ export function BookPageRenderer({
   const t = UI_STRINGS[lang];
   const bgClass =
     pageData.background === 'tinted' ? 'page-frame page-frame--tinted' : 'page-frame';
+  const imageInteractive = interactive && !drawingMode;
 
   return (
     <article
@@ -132,6 +142,15 @@ export function BookPageRenderer({
       style={{ '--page-aspect': String(pageAspect || 0.708) } as CSSProperties}
       aria-label={pageData.chapter?.[lang] ?? `${t.pageLabel} ${pageData.page}`}
     >
+      {pageUnderlay && (
+        <div
+          className="page-layer page-layer--underlay"
+          data-page-layer="underlay"
+          data-page={pageData.page}
+        >
+          {pageUnderlay(pageData.page)}
+        </div>
+      )}
       {pageData.blocks.map((block) => {
         if (block.type === 'shape') {
           return renderShape(block);
@@ -161,6 +180,12 @@ export function BookPageRenderer({
               src={assetUrls[block.asset]}
               lang={lang}
               translateLabels={translateLabels}
+              interactive={imageInteractive}
+              onOpenLightbox={
+                imageInteractive && onOpenImage
+                  ? (imgBlock, imgSrc) => onOpenImage(imgBlock, imgSrc, pageData)
+                  : undefined
+              }
             />
           );
         }
@@ -176,6 +201,19 @@ export function BookPageRenderer({
         }
         return null;
       })}
+      {pageOverlay && (
+        <div
+          className={
+            drawingMode
+              ? 'page-layer page-layer--overlay page-layer--drawing'
+              : 'page-layer page-layer--overlay'
+          }
+          data-page-layer="overlay"
+          data-page={pageData.page}
+        >
+          {pageOverlay(pageData.page)}
+        </div>
+      )}
     </article>
   );
 }

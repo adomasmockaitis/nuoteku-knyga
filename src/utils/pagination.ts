@@ -93,12 +93,22 @@ export function getAdjacentPage(
   isDouble: boolean,
   direction: 'prev' | 'next'
 ): number | null {
+  const spread = getAdjacentSpread(availablePages, currentPage, isDouble, direction);
+  return spread?.pages[0] ?? null;
+}
+
+export function getAdjacentSpread(
+  availablePages: number[],
+  currentPage: number,
+  isDouble: boolean,
+  direction: 'prev' | 'next'
+): Spread | null {
   const spreads = buildSpreads(availablePages, isDouble);
   if (spreads.length === 0) return null;
   const idx = getSpreadIndexForPage(spreads, currentPage);
   const nextIdx = direction === 'next' ? idx + 1 : idx - 1;
   if (nextIdx < 0 || nextIdx >= spreads.length) return null;
-  return spreads[nextIdx].pages[0] ?? null;
+  return spreads[nextIdx] ?? null;
 }
 
 export function getNeighborPages(

@@ -1,13 +1,19 @@
-import { type CSSProperties, useLayoutEffect, useRef } from 'react';
+import {
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  useLayoutEffect,
+  useRef,
+} from 'react';
+import { READER_STRINGS } from '../reader/readerStrings';
 import type { DrawingLabel, ImageBlock, Language } from '../types/book';
 
-interface ImageLabelOverlayProps {
+export interface ImageLabelOverlayProps {
   label: DrawingLabel;
   lang: Language;
   darkMode: NonNullable<ImageBlock['darkMode']>;
 }
 
-function ImageLabelOverlay({ label, lang, darkMode }: ImageLabelOverlayProps) {
+export function ImageLabelOverlay({ label, lang, darkMode }: ImageLabelOverlayProps) {
   const ref = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -68,14 +74,24 @@ export interface ImageBlockViewProps {
   src?: string;
   lang: Language;
   translateLabels: boolean;
+  interactive?: boolean;
+  onOpenLightbox?: (block: ImageBlock, src: string) => void;
 }
 
-export function ImageBlockView({ block, src, lang, translateLabels }: ImageBlockViewProps) {
+export function ImageBlockView({
+  block,
+  src,
+  lang,
+  translateLabels,
+  interactive = true,
+  onOpenLightbox,
+}: ImageBlockViewProps) {
   if (!src) return null;
 
   const darkMode = block.darkMode ?? 'keep';
   const showOverlays =
     lang === 'lt' && translateLabels && Array.isArray(block.labels) && block.labels.length > 0;
+  const canZoom = interactive && typeof onOpenLightbox === 'function';
 
   const style: CSSProperties = {
     left: `${block.bbox.x * 100}%`,
@@ -86,11 +102,35 @@ export function ImageBlockView({ block, src, lang, translateLabels }: ImageBlock
 
   return (
     <div
-      className="page-block page-image-block"
+      className={
+        canZoom ? 'page-block page-image-block page-image-block--zoomable' : 'page-block page-image-block'
+      }
       data-block-id={block.id}
       data-kind={block.kind}
       data-dark-mode={darkMode}
       style={style}
+      role={canZoom ? 'button' : undefined}
+      tabIndex={canZoom ? 0 : undefined}
+      aria-label={canZoom ? (block.alt?.[lang] || READER_STRINGS[lang].openImage) : undefined}
+      onClick={
+        canZoom
+          ? (e) => {
+              e.stopPropagation();
+              onOpenLightbox(block, src);
+            }
+          : undefined
+      }
+      onKeyDown={
+        canZoom
+          ? (e: ReactKeyboardEvent<HTMLDivElement>) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                onOpenLightbox(block, src);
+              }
+            }
+          : undefined
+      }
     >
       <img src={src} alt={block.alt?.[lang] ?? ''} draggable={false} />
       {showOverlays && (
