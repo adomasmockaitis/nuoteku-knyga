@@ -2,9 +2,12 @@ import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
+
+const UNIFORM_ROLES = ['body', 'list', 'caption', 'infobox'];
 import { UI_STRINGS } from '../i18n';
 import '../styles/reader.css';
 import type { BookPage, ImageBlock, Language, Sentence, ShapeBlock, Term } from '../types/book';
@@ -127,6 +130,21 @@ export function BookPageRenderer({
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
   }, []);
+
+  // Einheitliche Schriftgröße je Seite: Fließtext-Blöcke, die AutoFit verkleinert hat, geben
+  // die Größe für alle Fließtext-Blöcke der Seite vor (läuft nach den AutoFits der Kinder).
+  useLayoutEffect(() => {
+    const el = frameRef.current;
+    if (!el || containerWidth === 0) return;
+    const blocks = Array.from(
+      el.querySelectorAll<HTMLElement>(UNIFORM_ROLES.map((r) => `[data-role="${r}"]`).join(','))
+    );
+    if (blocks.length < 2) return;
+    const scales = blocks.map((b) => parseFloat(b.style.getPropertyValue('--autofit-scale')) || 1);
+    const min = Math.min(...scales);
+    if (min >= 1) return;
+    for (const b of blocks) b.style.setProperty('--autofit-scale', String(min));
+  }, [containerWidth, lang, pageData]);
 
   const t = UI_STRINGS[lang];
   const bgClass =

@@ -45,6 +45,9 @@ def run(n):
             bb["w"] = 0.06
         elif role == "caption":
             bb["w"] = R(TEXT_R - bb["x"])
+        elif role in ("heading", "subheading", "chapterTitle") and bb["x"] < 0.5:
+            # LT-Überschriften sind länger als DE -> sonst Umbruch und Überlappung
+            bb["w"] = R(max(bb["w"], TEXT_R - bb["x"]))
     page.setdefault("meta", {})["notes"] = (page["meta"].get("notes", "") + f" | Layout normiert (sx={sx:.3f}, sy={sy:.3f})").strip(" |")
     pp.write_text(json.dumps(page, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"p{n:03d}: Layout übernommen, sx={sx:.3f} sy={sy:.3f}")
