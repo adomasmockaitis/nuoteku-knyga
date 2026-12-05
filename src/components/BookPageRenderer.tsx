@@ -37,6 +37,13 @@ export interface BookPageRendererProps {
   onHoverTermEnd?: () => void;
 }
 
+// Fertige Seitenlayouts (Seite/Sprache/Breite), damit beim Blättern nichts neu gerechnet wird.
+const flowCache = new Map<
+  string,
+  { scale: number; top: Record<string, number>; height: Record<string, number> }
+>();
+let fontsLoaded = false;
+
 function renderShape(block: ShapeBlock) {
   const baseStyle: CSSProperties = {
     left: `${block.bbox.x * 100}%`,
@@ -108,7 +115,9 @@ export function BookPageRenderer({
   const pageOverlay = useUiStore((s) => s.pageOverlay);
   const drawingMode = useUiStore((s) => s.drawingMode);
 
-  useEffect(() => {
+  // Breite synchron vor dem ersten Zeichnen messen, sonst erscheint die Seite kurz
+  // ungelayoutet (Text springt beim Blättern groß/klein).
+  useLayoutEffect(() => {
     const el = frameRef.current;
     if (!el) return;
 
@@ -131,10 +140,15 @@ export function BookPageRenderer({
     return () => window.removeEventListener('resize', measure);
   }, []);
 
-  const [fontsTick, setFontsTick] = useState(0);
+  const [fontsTick, setFontsTick] = useState(fontsLoaded ? 1 : 0);
   useEffect(() => {
+    if (fontsLoaded) return;
     let alive = true;
-    document.fonts?.ready.then(() => alive && setFontsTick((n) => n + 1));
+    document.fonts?.ready.then(() => {
+      fontsLoaded = true;
+      flowCache.clear();
+      if (alive) setFontsTick((n) => n + 1);
+    });
     return () => {
       alive = false;
     };
@@ -148,6 +162,7 @@ export function BookPageRenderer({
     if (!frame || containerWidth === 0) return;
     const H = frame.clientHeight;
     if (!H) return;
+    const cacheKey = `${pageData.page}:${lang}:${Math.round(containerWidth / 4)}:${fontsTick > 0}`;
     const isChrome = (role?: string) => role === 'runningHead' || role === 'pageNumber';
     const els = new Map<string, HTMLElement>();
     for (const el of Array.from(frame.querySelectorAll<HTMLElement>(':scope > [data-block-id]'))) {
@@ -177,6 +192,21 @@ export function BookPageRenderer({
       return layoutFlow(items);
     };
 
+    const apply = (scale: number, top: Record<string, number>, height: Record<string, number>) => {
+      frame.style.setProperty('--page-scale', String(scale));
+      for (const b of flowBlocks) {
+        const el = els.get(b.id)!;
+        el.style.top = `${top[b.id] * 100}%`;
+        if (b.type === 'shape') el.style.height = `${height[b.id] * 100}%`;
+      }
+    };
+    const cached = flowCache.get(cacheKey);
+    if (cached) {
+      apply(cached.scale, cached.top, cached.height);
+      return;
+    }
+
+    let scale = 1;
     let result = measure(1);
     if (result.bottom > limit + 0.001) {
       let lo = 0.5;
@@ -186,13 +216,12 @@ export function BookPageRenderer({
         if (measure(mid).bottom > limit + 0.001) hi = mid;
         else lo = mid;
       }
+      scale = lo;
       result = measure(lo);
     }
-    for (const b of flowBlocks) {
-      const el = els.get(b.id)!;
-      el.style.top = `${result.top[b.id] * 100}%`;
-      if (b.type === 'shape') el.style.height = `${result.height[b.id] * 100}%`;
-    }
+    apply(scale, result.top, result.height);
+    if (flowCache.size > 600) flowCache.clear();
+    flowCache.set(cacheKey, { scale, top: result.top, height: result.height });
   }, [containerWidth, lang, pageData, fontsTick]);
 
   const t = UI_STRINGS[lang];
