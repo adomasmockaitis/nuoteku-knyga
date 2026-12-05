@@ -1,12 +1,16 @@
 """Textblöcke nach unten bis kurz vor den nächsten Block (bzw. die Fußzeile) verlängern,
 damit längerer LT-Text ohne Schriftverkleinerung passt. Nur freier Platz wird genutzt.
-uv run tools/extract/grow_blocks.py"""
+uv run tools/extract/grow_blocks.py [seiten…]  (ohne Angabe: alle; nur einmal je Seite laufen lassen)"""
 import json, pathlib
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 GAP, FOOT = 0.006, 0.945
 ROLES = ("body", "list", "caption", "infobox", "heading", "subheading", "footnote", "source")
 n = 0
+import sys
+sel = {f"p{int(a):03d}" for a in sys.argv[1:]}
 for f in sorted((ROOT / "content_plain/pages").glob("p*.json")):
+    if sel and f.stem not in sel:
+        continue
     p = json.loads(f.read_text(encoding="utf-8")); d = False
     bl = p["blocks"]
     for b in bl:
