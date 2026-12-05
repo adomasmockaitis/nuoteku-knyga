@@ -8,11 +8,13 @@
  *   (absolut, inset 0, gleiche Größe wie die Seite, liegt über Text und Bildern). Die Notiz-Ebene registriert
  *   sich hier. Der Leser setzt zusätzlich eine Ebene UNTER den Text: pageUnderlay (für Textmarker).
  * - overlayActive: true, solange ein Modal/Panel offen ist → Leser ignoriert Tastatur/Wischen.
+ * - nextPageTransition: einmaliger Übergangsmodus für den nächsten Seitenwechsel ('turn' oder 'fade').
  */
 import type { ReactNode } from 'react';
 import { create } from 'zustand';
 
 export type PageLayerRenderer = (page: number) => ReactNode;
+export type PageTransitionMode = 'turn' | 'fade';
 
 interface UiState {
   drawingMode: boolean;
@@ -22,23 +24,13 @@ interface UiState {
   setPageLayers: (layers: { overlay?: PageLayerRenderer | null; underlay?: PageLayerRenderer | null }) => void;
   overlayActive: boolean;
   setOverlayActive: (on: boolean) => void;
-  chromeVisible: boolean;
-  setChromeVisible: (visible: boolean) => void;
-  toggleChromeVisible: () => void;
-  chromeLocked: boolean;
-  setChromeLocked: (locked: boolean) => void;
-  lastInteractionAt: number;
-  bumpChromeActivity: () => void;
+  nextPageTransition: PageTransitionMode;
+  setNextPageTransition: (mode: PageTransitionMode) => void;
 }
 
 export const useUiStore = create<UiState>((set) => ({
   drawingMode: false,
-  setDrawingMode: (on) =>
-    set((s) => ({
-      drawingMode: on,
-      chromeVisible: on ? true : s.chromeVisible,
-      lastInteractionAt: Date.now(),
-    })),
+  setDrawingMode: (on) => set({ drawingMode: on }),
   pageOverlay: null,
   pageUnderlay: null,
   setPageLayers: ({ overlay, underlay }) =>
@@ -48,26 +40,6 @@ export const useUiStore = create<UiState>((set) => ({
     })),
   overlayActive: false,
   setOverlayActive: (on) => set({ overlayActive: on }),
-  chromeVisible: true,
-  setChromeVisible: (visible) =>
-    set((s) => ({
-      chromeVisible: visible,
-      lastInteractionAt: visible ? Date.now() : s.lastInteractionAt,
-    })),
-  toggleChromeVisible: () =>
-    set((s) => {
-      const next = !s.chromeVisible;
-      return {
-        chromeVisible: next,
-        lastInteractionAt: next ? Date.now() : s.lastInteractionAt,
-      };
-    }),
-  chromeLocked: false,
-  setChromeLocked: (locked) =>
-    set((s) => ({
-      chromeLocked: locked,
-      lastInteractionAt: locked ? s.lastInteractionAt : Date.now(),
-    })),
-  lastInteractionAt: Date.now(),
-  bumpChromeActivity: () => set({ lastInteractionAt: Date.now() }),
+  nextPageTransition: 'turn',
+  setNextPageTransition: (mode) => set({ nextPageTransition: mode }),
 }));

@@ -7,9 +7,18 @@ export interface NotesSvgProps {
   kind: StrokeTool;
   pageAspect: number;
   className?: string;
+  viewBox?: string;
+  clipOverflow?: boolean;
 }
 
-export function NotesSvg({ strokes, kind, pageAspect, className }: NotesSvgProps) {
+export function NotesSvg({
+  strokes,
+  kind,
+  pageAspect,
+  className,
+  viewBox,
+  clipOverflow = false,
+}: NotesSvgProps) {
   const aspect = pageAspect > 0 ? pageAspect : DEFAULT_PAGE_ASPECT;
   const viewBoxHeight = SVG_VIEWBOX_WIDTH / aspect;
 
@@ -25,11 +34,14 @@ export function NotesSvg({ strokes, kind, pageAspect, className }: NotesSvgProps
   }, [strokes, kind, aspect]);
 
   const opacity = kind === 'marker' ? 0.42 : 1;
+  const classes = ['notes-svg', clipOverflow ? 'notes-svg--clipped' : '', className ?? '']
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <svg
-      className={className ? `notes-svg ${className}` : 'notes-svg'}
-      viewBox={`0 0 ${SVG_VIEWBOX_WIDTH} ${viewBoxHeight}`}
+      className={classes}
+      viewBox={viewBox ?? `0 0 ${SVG_VIEWBOX_WIDTH} ${viewBoxHeight}`}
       preserveAspectRatio="none"
       aria-hidden="true"
     >

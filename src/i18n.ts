@@ -45,6 +45,11 @@ export interface UiStrings {
   bookmarkRemove: string;
   bookmarkSelectPage: string;
   printButton: string;
+  // BottomBar / Scrubber
+  pageOfTotal: (page: number, total: number) => string;
+  pagesOfTotal: (left: number, right: number, total: number) => string;
+  pageScrubberLabel: string;
+  pageUnavailableShort: string;
   // Notes toolbar
   toolPen: string;
   toolMarker: string;
@@ -52,6 +57,8 @@ export interface UiStrings {
   penWidthThin: string;
   penWidthMedium: string;
   penWidthThick: string;
+  strokeWidthLabel: string;
+  colorPaletteLabel: string;
   undo: string;
   redo: string;
   clearPage: string;
@@ -151,12 +158,18 @@ export const UI_STRINGS: Record<Language, UiStrings> = {
     bookmarkRemove: 'Lesezeichen entfernen',
     bookmarkSelectPage: 'Lesezeichen umschalten',
     printButton: 'Drucken / PDF',
+    pageOfTotal: (page, total) => `Seite ${page} von ${total}`,
+    pagesOfTotal: (left, right, total) => `Seiten ${left}–${right} von ${total}`,
+    pageScrubberLabel: 'Seitenauswahl',
+    pageUnavailableShort: 'Noch nicht verfügbar',
     toolPen: 'Stift',
     toolMarker: 'Textmarker',
     toolEraser: 'Radierer',
     penWidthThin: 'Dünn',
     penWidthMedium: 'Mittel',
     penWidthThick: 'Dick',
+    strokeWidthLabel: 'Strichstärke',
+    colorPaletteLabel: 'Farbauswahl',
     undo: 'Rückgängig',
     redo: 'Wiederholen',
     clearPage: 'Seite leeren',
@@ -274,12 +287,18 @@ export const UI_STRINGS: Record<Language, UiStrings> = {
     bookmarkRemove: 'Pašalinti žymę',
     bookmarkSelectPage: 'Perjungti žymę',
     printButton: 'Spausdinti / PDF',
+    pageOfTotal: (page, total) => `${page} psl. iš ${total}`,
+    pagesOfTotal: (left, right, total) => `${left}–${right} psl. iš ${total}`,
+    pageScrubberLabel: 'Puslapių juosta',
+    pageUnavailableShort: 'Dar neprieinamas',
     toolPen: 'Rašiklis',
     toolMarker: 'Žymeklis',
     toolEraser: 'Trintukas',
     penWidthThin: 'Plonas',
     penWidthMedium: 'Vidutinis',
     penWidthThick: 'Storas',
+    strokeWidthLabel: 'Linijos storis',
+    colorPaletteLabel: 'Spalvų paletė',
     undo: 'Atšaukti',
     redo: 'Pakartoti',
     clearPage: 'Išvalyti puslapį',

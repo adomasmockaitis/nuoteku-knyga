@@ -337,7 +337,7 @@ export function IconHand({ size = 20, className }: IconProps) {
   );
 }
 
-export function IconToolPen({ size = 26, className }: IconProps) {
+export function IconToolPen({ size = 22, className }: IconProps) {
   return (
     <svg
       className={className}
@@ -357,7 +357,7 @@ export function IconToolPen({ size = 26, className }: IconProps) {
   );
 }
 
-export function IconToolMarker({ size = 26, className }: IconProps) {
+export function IconToolMarker({ size = 22, className }: IconProps) {
   return (
     <svg
       className={className}
@@ -378,7 +378,7 @@ export function IconToolMarker({ size = 26, className }: IconProps) {
   );
 }
 
-export function IconToolEraser({ size = 26, className }: IconProps) {
+export function IconToolEraser({ size = 22, className }: IconProps) {
   return (
     <svg
       className={className}

@@ -41,20 +41,41 @@ function collectEntries(rawList: unknown, level: number, out: TocEntry[]): void 
   }
 }
 
+// Rein im Arbeitsspeicher gehaltener TOC-Cache pro CryptoKey (nie in Storage/IDB schreiben)
+const tocCacheByKey = new WeakMap<CryptoKey, Map<string, Promise<TocEntry[] | null>>>();
+
 export async function loadToc(manifest: BookManifest, key: CryptoKey): Promise<TocEntry[] | null> {
   if (!manifest.toc) return null;
-  const packet = await fetchPacket(manifest.toc);
-  const raw = await decryptJson<unknown>(packet, key);
-  if (!raw) return null;
 
-  const entries: TocEntry[] = [];
-  if (Array.isArray(raw)) {
-    collectEntries(raw, 0, entries);
-  } else if (typeof raw === 'object') {
-    const obj = raw as Record<string, unknown>;
-    const list = obj.entries ?? obj.items ?? obj.chapters ?? obj.toc;
-    collectEntries(list, 0, entries);
+  let keyCache = tocCacheByKey.get(key);
+  if (!keyCache) {
+    keyCache = new Map();
+    tocCacheByKey.set(key, keyCache);
   }
 
-  return entries.length > 0 ? entries : null;
+  const cached = keyCache.get(manifest.toc);
+  if (cached) return cached;
+
+  const task = (async () => {
+    const packet = await fetchPacket(manifest.toc!);
+    const raw = await decryptJson<unknown>(packet, key);
+    if (!raw) return null;
+
+    const entries: TocEntry[] = [];
+    if (Array.isArray(raw)) {
+      collectEntries(raw, 0, entries);
+    } else if (typeof raw === 'object') {
+      const obj = raw as Record<string, unknown>;
+      const list = obj.entries ?? obj.items ?? obj.chapters ?? obj.toc;
+      collectEntries(list, 0, entries);
+    }
+
+    return entries.length > 0 ? entries : null;
+  })().catch((err) => {
+    keyCache?.delete(manifest.toc!);
+    throw err;
+  });
+
+  keyCache.set(manifest.toc, task);
+  return task;
 }

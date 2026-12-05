@@ -80,7 +80,7 @@ describe('swipeLogic (pure gesture & threshold logic)', () => {
     ).toBe(false);
   });
 
-  it('wertet Taps sofort aus: äußere 18 % links/rechts, Mitte = Chrome, Bild/Begriff = ignore', () => {
+  it('wertet Taps sofort aus: äußere 18 % links/rechts, Mitte/Bild/Begriff = ignore', () => {
     expect(isTapGesture(3, 4, 120)).toBe(true);
     expect(isTapGesture(10, 0, 120)).toBe(false);
     expect(isTapGesture(2, 2, 350)).toBe(false);
@@ -99,7 +99,7 @@ describe('swipeLogic (pure gesture & threshold logic)', () => {
     ).toBe('next');
     expect(
       evaluateTap({ dx: 0, dy: 0, durationMs: 80, relX: 0.5, isInteractiveTarget: false })
-    ).toBe('toggle-chrome');
+    ).toBe('ignore');
 
     // Tippen auf Bild oder Begriff im Randbereich darf nicht blättern
     expect(

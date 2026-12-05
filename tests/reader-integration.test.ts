@@ -88,8 +88,7 @@ beforeEach(() => {
     overlayActive: false,
     pageOverlay: null,
     pageUnderlay: null,
-    chromeVisible: true,
-    chromeLocked: false,
+    nextPageTransition: 'turn',
   });
 
   useAppStore.setState({
@@ -201,7 +200,7 @@ describe('PageView Gesten, Touch-Taps und Lightbox', () => {
     expect(useAppStore.getState().currentPage).toBe(40);
   });
 
-  it('blättert bei Touch-Tap (pointerType touch) an den rechten/linken Rand und schaltet Leiste in der Mitte um', async () => {
+  it('blättert bei Touch-Tap (pointerType touch) an den rechten/linken Rand und ignoriert Mittel-Tipps', async () => {
     const setPageSpy = vi.spyOn(useAppStore.getState(), 'setCurrentPage');
     const { container } = render(React.createElement(PageView));
     await act(async () => {
@@ -211,12 +210,11 @@ describe('PageView Gesten, Touch-Taps und Lightbox', () => {
     const stage = container.querySelector('main.reader-stage') as HTMLElement;
     mockStageRect(stage, 1000, 800);
 
-    // Tap in die Mitte -> blendet Leiste aus
-    expect(useUiStore.getState().chromeVisible).toBe(true);
+    // Tap in die Mitte -> ergibt keine Aktion (kein Umblättern, kein Ausblenden)
     fireEvent.pointerDown(stage, { pointerId: 10, pointerType: 'touch', clientX: 500, clientY: 400 });
     fireEvent.pointerUp(stage, { pointerId: 10, pointerType: 'touch', clientX: 502, clientY: 401 });
-    expect(useUiStore.getState().chromeVisible).toBe(false);
     expect(setPageSpy).not.toHaveBeenCalled();
+    expect(useAppStore.getState().currentPage).toBe(40);
 
     // Tap auf rechten Rand (äußere 18 %) -> blättert auf Seite 41
     fireEvent.pointerDown(stage, { pointerId: 11, pointerType: 'touch', clientX: 900, clientY: 400 });

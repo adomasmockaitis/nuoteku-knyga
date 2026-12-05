@@ -18,8 +18,7 @@ describe('Features UI (jsdom)', () => {
     useUiStore.setState({
       drawingMode: false,
       overlayActive: false,
-      chromeVisible: true,
-      chromeLocked: false,
+      nextPageTransition: 'turn',
     });
     useAppStore.setState({
       initialized: true,
@@ -40,45 +39,46 @@ describe('Features UI (jsdom)', () => {
     resetOverlayLockForTests();
   });
 
-  it('NotesToolbar zeigt schwebende Werkzeuge, öffnet Mehr-Menü & Alert zum Seite-Leeren (DE/LT)', () => {
-    const { rerender } = render(React.createElement(NotesToolbar));
+  it('NotesToolbar rendert eine einzige PencilKit-Zeile mit 3 Werkzeugen, 5 Farben & Strichstärke-Popover (DE/LT)', () => {
+    const { container, rerender } = render(React.createElement(NotesToolbar));
     expect(screen.queryByRole('toolbar')).toBeNull();
 
     useUiStore.getState().setDrawingMode(true);
-    useNotesStore.getState().addStroke(40, {
-      id: 'st-1',
-      tool: 'pen',
-      color: '#1b1f24',
-      width: 0.005,
-      points: [
-        [0.2, 0.2, 0.5],
-        [0.4, 0.4, 0.5],
-      ],
-      createdAt: '2026-12-05T00:00:00.000Z',
-    });
-
     rerender(React.createElement(NotesToolbar));
-    expect(screen.getByRole('toolbar')).toBeDefined();
+
+    const toolbar = screen.getByRole('toolbar');
+    expect(toolbar).toBeDefined();
     expect(screen.getByRole('button', { name: 'Stift' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Textmarker' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Radierer' })).toBeDefined();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Mehr' }));
-    expect(screen.getByText('Mit Finger/Maus zeichnen')).toBeDefined();
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Seite leeren' }));
+    // Genau 5 Farbkreise für Stift und ein Strichstärke-Knopf, kein Mehr-Knopf in der Palette
+    expect(container.querySelectorAll('.notes-swatch')).toHaveLength(5);
+    expect(screen.queryByRole('button', { name: 'Mehr' })).toBeNull();
 
-    expect(screen.getByRole('alertdialog')).toBeDefined();
-    expect(screen.getByText('Alle Notizen auf Seite 40 löschen?')).toBeDefined();
-    fireEvent.click(screen.getByRole('button', { name: 'Löschen' }));
-    expect(useNotesStore.getState().strokesByPage[40]).toBeUndefined();
+    const widthTrigger = screen.getByRole('button', { name: 'Strichstärke' });
+    fireEvent.click(widthTrigger);
+    expect(screen.getByRole('dialog', { name: 'Strichstärke' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Dünn' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Mittel' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Dick' })).toBeDefined();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dick' }));
+    expect(useNotesStore.getState().penWidth).toBe(0.0085);
+    expect(screen.queryByRole('dialog', { name: 'Strichstärke' })).toBeNull();
+
+    // Textmarker zeigt ebenfalls 5 Farbkreise
+    fireEvent.click(screen.getByRole('button', { name: 'Textmarker' }));
+    expect(container.querySelectorAll('.notes-swatch')).toHaveLength(5);
 
     useAppStore.getState().setLang('lt');
     rerender(React.createElement(NotesToolbar));
     expect(screen.getByRole('button', { name: 'Rašiklis' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Žymeklis' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Trintukas' })).toBeDefined();
   });
 
-  it('TopBar zeigt Apple-HIG-Steuerung, Popovers (Gehe zu Seite, Darstellung, Mehr) und Markup-Aktionen', () => {
+  it('TopBar zeigt Apple-HIG-Steuerung, Popovers und im Zeichenmodus Rückgängig/Wiederholen/Mehr/Fertig inkl. Seite leeren', () => {
     let tocOpened = false;
     let printOpened = false;
     const { rerender } = render(
@@ -97,10 +97,8 @@ describe('Features UI (jsdom)', () => {
 
     // Gehe zu Seite Popover
     fireEvent.click(screen.getByRole('button', { name: 'Gehe zu Seite' }));
-    expect(useUiStore.getState().chromeLocked).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Seite 42' }));
     expect(useAppStore.getState().currentPage).toBe(42);
-    expect(useUiStore.getState().chromeLocked).toBe(false);
 
     // Darstellung (Aa) Popover: Theme & Layout
     fireEvent.click(screen.getByRole('button', { name: 'Darstellung' }));
@@ -114,12 +112,33 @@ describe('Features UI (jsdom)', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Drucken / PDF' }));
     expect(printOpened).toBe(true);
 
-    // Zeichenmodus aktivieren -> zeigt Rückgängig, Wiederholen, Fertig
+    // Zeichenmodus aktivieren -> zeigt Rückgängig, Wiederholen, Mehr (Fingerzeichnen & Seite leeren), Fertig
+    useNotesStore.getState().addStroke(42, {
+      id: 'st-top-1',
+      tool: 'pen',
+      color: '#1b1f24',
+      width: 0.005,
+      points: [
+        [0.2, 0.2, 0.5],
+        [0.4, 0.4, 0.5],
+      ],
+      createdAt: '2026-12-05T00:00:00.000Z',
+    });
+
     fireEvent.click(screen.getByRole('button', { name: 'S-Pen-Notizen' }));
     expect(useUiStore.getState().drawingMode).toBe(true);
     rerender(React.createElement(TopBar, { onOpenToc: () => {} }));
     expect(screen.getByRole('button', { name: 'Rückgängig' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Wiederholen' })).toBeDefined();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mehr' }));
+    expect(screen.getByText('Mit Finger/Maus zeichnen')).toBeDefined();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Seite leeren' }));
+
+    expect(screen.getByRole('alertdialog')).toBeDefined();
+    expect(screen.getByText('Alle Notizen auf Seite 42 löschen?')).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Löschen' }));
+    expect(useNotesStore.getState().strokesByPage[42]).toBeUndefined();
 
     fireEvent.click(screen.getByRole('button', { name: 'Zeichenmodus beenden' }));
     expect(useUiStore.getState().drawingMode).toBe(false);

@@ -143,7 +143,7 @@ export function strokeToSvgPath(stroke: Stroke, pageAspect = DEFAULT_PAGE_ASPECT
     y * viewBoxHeight,
     p,
   ]);
-  const size = Math.max(1, stroke.width * SVG_VIEWBOX_WIDTH);
+  const size = Math.max(0.2, stroke.width * SVG_VIEWBOX_WIDTH);
 
   if (stroke.tool === 'marker') {
     const outline = getStroke(scaledPoints, {

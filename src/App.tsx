@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { BottomBar } from './components/BottomBar';
 import { PageView } from './components/PageView';
 import { TopBar } from './components/TopBar';
 import { UnlockScreen } from './components/UnlockScreen';
@@ -22,6 +23,9 @@ export function App() {
   const currentPage = useAppStore((s) => s.currentPage);
   const init = useAppStore((s) => s.init);
   const setPageNotice = useAppStore((s) => s.setPageNotice);
+
+  const drawingMode = useUiStore((s) => s.drawingMode);
+  const overlayActive = useUiStore((s) => s.overlayActive);
 
   const [tocOpen, setTocOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
@@ -89,7 +93,8 @@ export function App() {
         backupNotice={backupNotice}
       />
       <PageView />
-      <NotesToolbar />
+      <BottomBar />
+      <NotesToolbar visible={drawingMode && !overlayActive} />
       <TocPanel open={tocOpen} onClose={() => setTocOpen(false)} />
       <PrintModal
         open={printOpen}

@@ -28,7 +28,6 @@ export const PEN_COLORS: readonly ColorOption[] = [
   { id: 'red', hex: '#c62828' },
   { id: 'green', hex: '#2e7d32' },
   { id: 'orange', hex: '#e65100' },
-  { id: 'purple', hex: '#6a1b9a' },
 ];
 
 export const PEN_WIDTHS: readonly PenWidthPreset[] = [
@@ -42,6 +41,7 @@ export const MARKER_COLORS: readonly ColorOption[] = [
   { id: 'green', hex: '#7ae582' },
   { id: 'blue', hex: '#64b5f6' },
   { id: 'pink', hex: '#f48fb1' },
+  { id: 'orange', hex: '#ffb74d' },
 ];
 
 export const MARKER_WIDTH = 0.032;

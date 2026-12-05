@@ -15,11 +15,13 @@ def u16(s):  # JS-Indizes (UTF-16) -> Python-Index
     out.append(n)
     return {v: i for i, v in enumerate(out)}
 
-def check_span(text, span, where, errs):
+def check_span(text, span, where, errs, word_bounds=True):
     m = u16(text); a, b = span
     if a not in m or b not in m or a >= b:
         errs.append(f"{where}: Bereich {span} ungültig (Länge {len(text)})"); return
     a, b = m[a], m[b]
+    if not word_bounds:
+        return
     if a > 0 and WORD.match(text[a-1]) and WORD.match(text[a]):
         errs.append(f"{where}: beginnt mitten im Wort: '{text[max(0,a-5):b]}'")
     if b < len(text) and WORD.match(text[b-1]) and WORD.match(text[b]):
@@ -43,7 +45,8 @@ def main(paths):
                 if s is None:
                     errs.append(f"{b['id']} style: unbekannte sentenceId {st.get('sentenceId')}")
                 else:
-                    check_span(s[st["lang"]], st["span"], f"{b['id']} style {st['style']}", errs)
+                    check_span(s[st["lang"]], st["span"], f"{b['id']} style {st['style']}", errs,
+                               word_bounds=st["style"] not in ("sub", "sup"))
         if errs:
             bad += 1
             print(f"{p}: FEHLER ({len(errs)})"); [print("  -", e) for e in errs[:40]]

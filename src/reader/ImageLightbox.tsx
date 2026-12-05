@@ -8,15 +8,42 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { IconClose } from '../components/Icons';
+import {
+  IconClose,
+  IconMore,
+  IconPen,
+  IconRedo,
+  IconUndo,
+} from '../components/Icons';
 import { ImageLabelOverlay } from '../components/ImageBlockView';
+import { UI_STRINGS } from '../i18n';
+import { NotesSvg } from '../notes/NotesSvg';
+import { NotesToolbar } from '../notes/NotesToolbar';
+import {
+  findHitStrokeIds,
+  isPenEraserEvent,
+  isPointerAllowed,
+} from '../notes/strokeMath';
+import { MARKER_WIDTH, type Stroke, type StrokeTool } from '../notes/types';
+import { useNotesStore } from '../notes/useNotesStore';
+import { useAppStore } from '../store/useAppStore';
 import type { BookPage, ImageBlock, Language, TextBlock } from '../types/book';
 import { useUiStore } from '../ui/uiStore';
+import {
+  computeContainedImageRect,
+  computeLightboxEraserRadius,
+  computeLightboxStrokeWidth,
+  computeLightboxSvgViewBox,
+  lightboxClientToPagePoint,
+  strokeIntersectsRect,
+} from './lightboxCoords';
 import { READER_STRINGS } from './readerStrings';
 
 export const LIGHTBOX_MIN_ZOOM = 1;
 export const LIGHTBOX_MAX_ZOOM = 6;
 export const LIGHTBOX_DOUBLE_TAP_ZOOM = 2.5;
+
+const EMPTY_STROKES: Stroke[] = [];
 
 export interface ZoomState {
   scale: number;
@@ -36,6 +63,13 @@ export const INITIAL_ZOOM_STATE: ZoomState = {
   tx: 0,
   ty: 0,
 };
+
+function createStrokeId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`;
+}
 
 function clampZoom(scale: number, min = LIGHTBOX_MIN_ZOOM, max = LIGHTBOX_MAX_ZOOM): number {
   if (!Number.isFinite(scale)) return min;
@@ -155,6 +189,7 @@ export function findCaptionForImage(
 }
 
 export interface ImageLightboxProps {
+  pageNumber?: number;
   block: ImageBlock;
   src: string;
   caption: string | null;
@@ -165,6 +200,7 @@ export interface ImageLightboxProps {
 }
 
 export function ImageLightbox({
+  pageNumber = 0,
   block,
   src,
   caption,
@@ -175,6 +211,8 @@ export function ImageLightbox({
 }: ImageLightboxProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const mediaBoxRef = useRef<HTMLDivElement>(null);
+  const mediaCanvasRef = useRef<HTMLDivElement>(null);
+  const moreAnchorRef = useRef<HTMLDivElement>(null);
 
   const initialAspect =
     block.bbox.h > 0 ? (block.bbox.w * (pageAspect || 0.708)) / block.bbox.h : 1;
@@ -184,10 +222,34 @@ export function ImageLightbox({
   const [zoom, setZoom] = useState<ZoomState>(INITIAL_ZOOM_STATE);
   const [gesturing, setGesturing] = useState(false);
   const [dismissOffset, setDismissOffset] = useState(0);
+  const [lightboxDrawing, setLightboxDrawing] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  const allowTouchDrawing = useAppStore((s) => s.allowTouchDrawing);
+  const setAllowTouchDrawing = useAppStore((s) => s.setAllowTouchDrawing);
+
+  const pageStrokes = useNotesStore((s) => s.strokesByPage[pageNumber] ?? EMPTY_STROKES);
+  const liveStroke = useNotesStore((s) => s.liveStroke);
+  const historyByPage = useNotesStore((s) => s.historyByPage);
+  const ensurePageLoaded = useNotesStore((s) => s.ensurePageLoaded);
+  const undo = useNotesStore((s) => s.undo);
+  const redo = useNotesStore((s) => s.redo);
 
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
+  const lightboxDrawingRef = useRef(lightboxDrawing);
+  lightboxDrawingRef.current = lightboxDrawing;
 
+  // Zeichen-Zustand für S Pen / Touch in der Lupe
+  const drawPointerRef = useRef<{
+    pointerId: number;
+    pointerType: string;
+    mode: 'draw' | 'erase';
+    eraseSnapshot: Stroke[] | null;
+    liveStroke: Stroke | null;
+  } | null>(null);
+
+  // Gesten-Zustand (Zoom/Pan/Dismiss mit Fingern)
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchRef = useRef<{
     startDist: number;
@@ -216,6 +278,7 @@ export function ImageLightbox({
   const wheelTimerRef = useRef<number | null>(null);
 
   const s = READER_STRINGS[lang];
+  const t = UI_STRINGS[lang];
   const darkMode = block.darkMode ?? 'keep';
   const showOverlays =
     lang === 'lt' && translateLabels && Array.isArray(block.labels) && block.labels.length > 0;
@@ -228,16 +291,45 @@ export function ImageLightbox({
   }, []);
 
   useEffect(() => {
+    void ensurePageLoaded(pageNumber);
+  }, [ensurePageLoaded, pageNumber]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        if (moreOpen) {
+          setMoreOpen(false);
+          return;
+        }
         onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [onClose]);
+  }, [moreOpen, onClose]);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (moreAnchorRef.current && !moreAnchorRef.current.contains(e.target as Node)) {
+        setMoreOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [moreOpen]);
+
+  useEffect(() => {
+    if (!lightboxDrawing) {
+      setMoreOpen(false);
+      if (drawPointerRef.current) {
+        drawPointerRef.current = null;
+        useNotesStore.getState().setLiveStroke(null);
+      }
+    }
+  }, [lightboxDrawing]);
 
   useEffect(() => {
     const el = stageRef.current;
@@ -281,6 +373,28 @@ export function ImageLightbox({
     return { width: Math.round(w), height: Math.round(h) };
   }, [mediaAspect, stageSize.height, stageSize.width]);
 
+  const effectiveImageRect = useMemo(
+    () => computeContainedImageRect(block.bbox, pageAspect, mediaAspect),
+    [block.bbox, mediaAspect, pageAspect]
+  );
+
+  const svgViewBox = useMemo(
+    () => computeLightboxSvgViewBox(effectiveImageRect, pageAspect),
+    [effectiveImageRect, pageAspect]
+  );
+
+  const visibleStrokes = useMemo(() => {
+    const combined =
+      liveStroke && liveStroke.page === pageNumber
+        ? [...pageStrokes, liveStroke.stroke]
+        : pageStrokes;
+    return combined.filter((st) => strokeIntersectsRect(st, effectiveImageRect, pageAspect));
+  }, [effectiveImageRect, liveStroke, pageAspect, pageNumber, pageStrokes]);
+
+  const pageHistory = historyByPage[pageNumber];
+  const canUndo = (pageHistory?.past.length ?? 0) > 0;
+  const canRedo = (pageHistory?.future.length ?? 0) > 0;
+
   const getBounds = useCallback((): ZoomBounds => {
     return {
       contentWidth: fittedSize.width,
@@ -298,6 +412,32 @@ export function ImageLightbox({
       y: clientY - (rect.top + rect.height / 2),
     };
   }, []);
+
+  const convertClientToPagePoint = useCallback(
+    (clientX: number, clientY: number, pressure: number, pointerType: string) => {
+      const stageRect = stageRef.current?.getBoundingClientRect();
+      const stageCenterX = stageRect ? stageRect.left + stageRect.width / 2 : stageSize.width / 2;
+      const stageCenterY = stageRect ? stageRect.top + stageRect.height / 2 : stageSize.height / 2;
+      const canvasEl = mediaCanvasRef.current;
+      const mediaWidth = canvasEl && canvasEl.clientWidth > 0 ? canvasEl.clientWidth : fittedSize.width;
+      const mediaHeight = canvasEl && canvasEl.clientHeight > 0 ? canvasEl.clientHeight : fittedSize.height;
+
+      return lightboxClientToPagePoint({
+        clientX,
+        clientY,
+        pressure,
+        pointerType,
+        stageCenterX,
+        stageCenterY,
+        mediaWidth,
+        mediaHeight,
+        imageAspect: mediaAspect,
+        zoom: zoomRef.current,
+        effectiveImageRect,
+      });
+    },
+    [effectiveImageRect, fittedSize.height, fittedSize.width, mediaAspect, stageSize.height, stageSize.width]
+  );
 
   useEffect(() => {
     const el = stageRef.current;
@@ -333,11 +473,126 @@ export function ImageLightbox({
     };
   }, [getBounds, toStageCoords]);
 
+  const abortActiveDraw = useCallback(() => {
+    const active = drawPointerRef.current;
+    if (!active) return;
+    drawPointerRef.current = null;
+    if (active.mode === 'draw') {
+      useNotesStore.getState().setLiveStroke(null);
+    } else if (active.mode === 'erase' && active.eraseSnapshot) {
+      // Unvollständigen Touch-Radierversuch sauber zurückrollen
+      const current = useNotesStore.getState().strokesByPage[pageNumber] ?? EMPTY_STROKES;
+      if (current.length !== active.eraseSnapshot.length) {
+        useNotesStore.getState().commitEraseSession(pageNumber, active.eraseSnapshot);
+      }
+    }
+  }, [pageNumber]);
+
   const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === 'pen') return;
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
     const target = e.target as HTMLElement | null;
-    if (target?.closest('button')) return;
+    if (target?.closest('button, .notes-toolbar')) return;
+
+    const pointerTypeStr: string = e.pointerType;
+    const isPenOrEraser = pointerTypeStr === 'pen' || pointerTypeStr === 'eraser';
+    const drawingActive = lightboxDrawingRef.current;
+
+    if (drawingActive && isPointerAllowed(e.pointerType, allowTouchDrawing)) {
+      const eraserActive = isPenEraserEvent(e);
+      if (e.pointerType === 'mouse' && e.button !== 0 && !eraserActive) return;
+
+      // Bei Touch mit aktiviertem Fingerzeichnen Finger für möglichen 2-Finger-Pinch vormerken
+      if (!isPenOrEraser && e.pointerType === 'touch') {
+        pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pointersRef.current.size >= 2) {
+          abortActiveDraw();
+          const pts = [...pointersRef.current.values()];
+          const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          const mid = toStageCoords((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
+          panRef.current = null;
+          dismissDragRef.current = null;
+          setGesturing(true);
+          pinchRef.current = {
+            startDist: Math.max(1, dist),
+            startScale: zoomRef.current.scale,
+            startMidX: mid.x,
+            startMidY: mid.y,
+            startZoom: zoomRef.current,
+          };
+          return;
+        }
+      }
+
+      if (drawPointerRef.current !== null) return;
+
+      const mapped = convertClientToPagePoint(e.clientX, e.clientY, e.pressure, e.pointerType);
+      if (!mapped.inside) {
+        return;
+      }
+
+      e.stopPropagation();
+      e.preventDefault();
+      try {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Synthetische Events in Tests unterstützen ggf. kein setPointerCapture
+      }
+
+      const store = useNotesStore.getState();
+      store.setActivePage(pageNumber);
+
+      if (eraserActive || store.tool === 'eraser') {
+        const current = store.strokesByPage[pageNumber] ?? EMPTY_STROKES;
+        const radius = computeLightboxEraserRadius(effectiveImageRect.w, zoomRef.current.scale);
+        drawPointerRef.current = {
+          pointerId: e.pointerId,
+          pointerType: e.pointerType,
+          mode: 'erase',
+          eraseSnapshot: current,
+          liveStroke: null,
+        };
+        const hits = findHitStrokeIds(
+          mapped.point[0],
+          mapped.point[1],
+          current,
+          pageAspect,
+          radius
+        );
+        if (hits.length > 0) {
+          store.eraseStrokesLive(pageNumber, hits);
+        }
+        return;
+      }
+
+      const tool: StrokeTool = store.tool === 'marker' ? 'marker' : 'pen';
+      const baseWidth = tool === 'marker' ? MARKER_WIDTH : store.penWidth;
+      const strokeWidth = computeLightboxStrokeWidth(
+        baseWidth,
+        effectiveImageRect.w,
+        zoomRef.current.scale
+      );
+      const newStroke: Stroke = {
+        id: createStrokeId(),
+        tool,
+        color: tool === 'marker' ? store.markerColor : store.penColor,
+        width: strokeWidth,
+        points: [mapped.point],
+        createdAt: new Date().toISOString(),
+      };
+      drawPointerRef.current = {
+        pointerId: e.pointerId,
+        pointerType: e.pointerType,
+        mode: 'draw',
+        eraseSnapshot: null,
+        liveStroke: newStroke,
+      };
+      store.setLiveStroke({ page: pageNumber, stroke: newStroke });
+      return;
+    }
+
+    // Im Nicht-Zeichenmodus bzw. mit Fingern während S-Pen-Zeichenmodus:
+    // S-Pen löst kein Zoom/Pan/Dismiss aus
+    if (isPenOrEraser) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
 
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -370,7 +625,7 @@ export function ImageLightbox({
           startTy: zoomRef.current.ty,
           moved: false,
         };
-      } else {
+      } else if (!drawingActive) {
         dismissDragRef.current = {
           pointerId: e.pointerId,
           startX: e.clientX,
@@ -383,8 +638,9 @@ export function ImageLightbox({
   };
 
   const handlePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!pointersRef.current.has(e.pointerId)) return;
-    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
 
     if (pinchRef.current && pointersRef.current.size >= 2) {
       const pts = [...pointersRef.current.values()];
@@ -407,6 +663,67 @@ export function ImageLightbox({
         getBounds()
       );
       setZoom({ scale: anchored.scale, tx: panned.tx, ty: panned.ty });
+      return;
+    }
+
+    const activeDraw = drawPointerRef.current;
+    if (activeDraw && activeDraw.pointerId === e.pointerId) {
+      e.stopPropagation();
+      e.preventDefault();
+      const native = e.nativeEvent;
+      const coalesced =
+        typeof native.getCoalescedEvents === 'function' ? native.getCoalescedEvents() : [];
+      const samples = coalesced.length > 0 ? coalesced : [native];
+      const store = useNotesStore.getState();
+
+      if (activeDraw.mode === 'erase') {
+        const radius = computeLightboxEraserRadius(effectiveImageRect.w, zoomRef.current.scale);
+        for (const sample of samples) {
+          const mapped = convertClientToPagePoint(
+            sample.clientX,
+            sample.clientY,
+            sample.pressure,
+            sample.pointerType || e.pointerType
+          );
+          if (!mapped.inside) continue;
+          const current = useNotesStore.getState().strokesByPage[pageNumber] ?? EMPTY_STROKES;
+          const hits = findHitStrokeIds(
+            mapped.point[0],
+            mapped.point[1],
+            current,
+            pageAspect,
+            radius
+          );
+          if (hits.length > 0) {
+            store.eraseStrokesLive(pageNumber, hits);
+          }
+        }
+        return;
+      }
+
+      if (activeDraw.mode === 'draw' && activeDraw.liveStroke) {
+        const nextPoints = [...activeDraw.liveStroke.points];
+        let added = false;
+        for (const sample of samples) {
+          const mapped = convertClientToPagePoint(
+            sample.clientX,
+            sample.clientY,
+            sample.pressure,
+            sample.pointerType || e.pointerType
+          );
+          const last = nextPoints[nextPoints.length - 1];
+          const pt = mapped.point;
+          if (!last || Math.abs(pt[0] - last[0]) > 0.0001 || Math.abs(pt[1] - last[1]) > 0.0001) {
+            nextPoints.push(pt);
+            added = true;
+          }
+        }
+        if (added) {
+          const updated: Stroke = { ...activeDraw.liveStroke, points: nextPoints };
+          activeDraw.liveStroke = updated;
+          store.setLiveStroke({ page: pageNumber, stroke: updated });
+        }
+      }
       return;
     }
 
@@ -447,6 +764,16 @@ export function ImageLightbox({
     if (pointersRef.current.size < 2) {
       pinchRef.current = null;
     }
+    if (drawPointerRef.current?.pointerId === e.pointerId) {
+      abortActiveDraw();
+      try {
+        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignorieren
+      }
+    }
     if (panRef.current?.pointerId === e.pointerId) {
       panRef.current = null;
     }
@@ -459,6 +786,32 @@ export function ImageLightbox({
 
   const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     pointersRef.current.delete(e.pointerId);
+
+    if (drawPointerRef.current && drawPointerRef.current.pointerId === e.pointerId) {
+      const active = drawPointerRef.current;
+      drawPointerRef.current = null;
+      e.stopPropagation();
+      try {
+        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignorieren
+      }
+      const store = useNotesStore.getState();
+      if (active.mode === 'erase') {
+        if (active.eraseSnapshot) {
+          store.commitEraseSession(pageNumber, active.eraseSnapshot);
+        }
+      } else if (active.mode === 'draw') {
+        if (active.liveStroke) {
+          store.addStroke(pageNumber, active.liveStroke);
+        } else {
+          store.setLiveStroke(null);
+        }
+      }
+      return;
+    }
 
     if (pinchRef.current && pointersRef.current.size < 2) {
       pinchRef.current = null;
@@ -525,9 +878,9 @@ export function ImageLightbox({
   };
 
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (suppressBackdropClickRef.current) return;
+    if (suppressBackdropClickRef.current || lightboxDrawing) return;
     const target = e.target as HTMLElement | null;
-    if (target?.closest('.lightbox-media-box, button')) return;
+    if (target?.closest('.lightbox-media-box, button, .notes-toolbar')) return;
     onClose();
   };
 
@@ -538,6 +891,14 @@ export function ImageLightbox({
     height: `${fittedSize.height}px`,
     transform: `translate3d(${zoom.tx}px, ${zoom.ty + dismissOffset}px, 0) scale(${zoom.scale})`,
   };
+
+  const stageClasses = [
+    'image-lightbox-stage',
+    zoom.scale > 1.01 ? 'image-lightbox-stage--zoomed' : '',
+    lightboxDrawing ? 'image-lightbox-stage--drawing' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   const content = (
     <div
@@ -577,24 +938,104 @@ export function ImageLightbox({
             +
           </button>
         </div>
-        <button
-          type="button"
-          className="lightbox-btn lightbox-close-btn"
-          aria-label={s.closeLightbox}
-          title={s.closeLightbox}
-          onClick={onClose}
-        >
-          <IconClose size={20} />
-        </button>
+
+        <div className="image-lightbox-actions">
+          {lightboxDrawing ? (
+            <div className="image-lightbox-draw-bar">
+              <button
+                type="button"
+                className="lightbox-btn"
+                aria-label={t.undo}
+                title={t.undo}
+                disabled={!canUndo}
+                onClick={() => undo(pageNumber)}
+              >
+                <IconUndo size={20} />
+              </button>
+              <button
+                type="button"
+                className="lightbox-btn"
+                aria-label={t.redo}
+                title={t.redo}
+                disabled={!canRedo}
+                onClick={() => redo(pageNumber)}
+              >
+                <IconRedo size={20} />
+              </button>
+
+              <div className="popover-anchor" ref={moreAnchorRef}>
+                <button
+                  type="button"
+                  className={`lightbox-btn${moreOpen ? ' lightbox-btn--active' : ''}`}
+                  aria-label={t.moreButton}
+                  title={t.moreButton}
+                  aria-expanded={moreOpen}
+                  aria-haspopup="menu"
+                  onClick={() => setMoreOpen((prev) => !prev)}
+                >
+                  <IconMore size={20} />
+                </button>
+
+                {moreOpen && (
+                  <div
+                    className="hig-popover hig-popover--right hig-menu notes-more-popover"
+                    role="menu"
+                    aria-label={t.moreButton}
+                  >
+                    <label className="hig-switch-row">
+                      <span>{t.allowTouchDrawing}</span>
+                      <span className="hig-switch">
+                        <input
+                          type="checkbox"
+                          checked={allowTouchDrawing}
+                          onChange={(e) => setAllowTouchDrawing(e.target.checked)}
+                        />
+                        <span className="hig-switch-track" aria-hidden="true" />
+                      </span>
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className="lightbox-btn lightbox-btn--done"
+                aria-label={s.lightboxStopDraw}
+                title={s.lightboxStopDraw}
+                onClick={() => setLightboxDrawing(false)}
+              >
+                {t.done}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="lightbox-btn lightbox-draw-btn"
+              aria-label={s.lightboxDraw}
+              title={s.lightboxDraw}
+              aria-pressed={false}
+              onClick={() => setLightboxDrawing(true)}
+            >
+              <IconPen size={20} />
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="lightbox-btn lightbox-close-btn"
+            aria-label={s.closeLightbox}
+            title={s.closeLightbox}
+            onClick={onClose}
+          >
+            <IconClose size={20} />
+          </button>
+        </div>
       </div>
 
       <div
         ref={stageRef}
-        className={
-          zoom.scale > 1.01
-            ? 'image-lightbox-stage image-lightbox-stage--zoomed'
-            : 'image-lightbox-stage'
-        }
+        className={stageClasses}
+        onContextMenu={lightboxDrawing ? (e) => e.preventDefault() : undefined}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -612,33 +1053,57 @@ export function ImageLightbox({
           data-dark-mode={darkMode}
           style={transformStyle}
         >
-          <img
-            src={src}
-            alt={block.alt?.[lang] ?? ''}
-            draggable={false}
-            onLoad={(e) => {
-              const img = e.currentTarget;
-              if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                setMediaAspect(img.naturalWidth / img.naturalHeight);
-              }
-            }}
-          />
-          {showOverlays && (
-            <div className="image-labels-layer">
-              {block.labels!.map((label) => (
-                <ImageLabelOverlay
-                  key={label.id}
-                  label={label}
-                  lang={lang}
-                  darkMode={darkMode}
-                />
-              ))}
+          <div ref={mediaCanvasRef} className="lightbox-media-canvas">
+            <img
+              src={src}
+              alt={block.alt?.[lang] ?? ''}
+              draggable={false}
+              onLoad={(e) => {
+                const img = e.currentTarget;
+                if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                  setMediaAspect(img.naturalWidth / img.naturalHeight);
+                }
+              }}
+            />
+            {showOverlays && (
+              <div className="image-labels-layer">
+                {block.labels!.map((label) => (
+                  <ImageLabelOverlay
+                    key={label.id}
+                    label={label}
+                    lang={lang}
+                    darkMode={darkMode}
+                  />
+                ))}
+              </div>
+            )}
+            <div className="lightbox-notes-layer notes-layer--marker" aria-hidden="true">
+              <NotesSvg
+                strokes={visibleStrokes}
+                kind="marker"
+                pageAspect={pageAspect}
+                viewBox={svgViewBox}
+                clipOverflow
+              />
             </div>
-          )}
+            <div className="lightbox-notes-layer" aria-hidden="true">
+              <NotesSvg
+                strokes={visibleStrokes}
+                kind="pen"
+                pageAspect={pageAspect}
+                viewBox={svgViewBox}
+                clipOverflow
+              />
+            </div>
+          </div>
         </div>
       </div>
 
-      {caption && <div className="image-lightbox-caption">{caption}</div>}
+      {lightboxDrawing ? (
+        <NotesToolbar visible className="notes-toolbar--lightbox" />
+      ) : (
+        caption && <div className="image-lightbox-caption">{caption}</div>
+      )}
     </div>
   );
 

@@ -98,9 +98,11 @@ interface TurnSession {
   direction: SwipeDirection;
   initialProgress: number;
   initialDragY: number;
+  fadeOnly?: boolean;
 }
 
 interface LightboxState {
+  pageNumber: number;
   block: ImageBlock;
   src: string;
   caption: string | null;
@@ -229,13 +231,6 @@ export function PageView() {
     }, durationMs);
   }, []);
 
-  const hideChromeIfUnlocked = useCallback(() => {
-    const ui = useUiStore.getState();
-    if (!ui.chromeLocked && !ui.drawingMode) {
-      ui.setChromeVisible(false);
-    }
-  }, []);
-
   useEffect(() => {
     return () => {
       cancelTurnAnimation();
@@ -339,6 +334,11 @@ export function PageView() {
     }
 
     const direction: SwipeDirection = activePage > displayedPageRef.current ? 'next' : 'prev';
+    const transition = useUiStore.getState().nextPageTransition;
+    if (transition !== 'turn') {
+      useUiStore.getState().setNextPageTransition('turn');
+    }
+    const fadeOnly = transition === 'fade';
 
     if (useUiStore.getState().drawingMode) {
       cancelTurnAnimation();
@@ -377,10 +377,12 @@ export function PageView() {
           direction,
           initialProgress: 0,
           initialDragY: 0.5,
+          fadeOnly,
         };
         setTurnSession(session);
 
-        const duration = prefersReducedMotion() ? REDUCED_MOTION_DURATION_MS : TURN_DURATION_MS;
+        const useFade = prefersReducedMotion() || fadeOnly;
+        const duration = useFade ? REDUCED_MOTION_DURATION_MS : TURN_DURATION_MS;
         runTurnTween(0, 1, duration, 0.5, () => {
           if (cancelled) return;
           setDisplayedPage(activePage);
@@ -502,11 +504,10 @@ export function PageView() {
       if (useUiStore.getState().overlayActive) return;
       const target = getAdjacentPage(availablePages, activePage, isDouble, direction);
       if (target !== null) {
-        hideChromeIfUnlocked();
         setCurrentPage(target);
       }
     },
-    [activePage, availablePages, hideChromeIfUnlocked, isDouble, setCurrentPage]
+    [activePage, availablePages, isDouble, setCurrentPage]
   );
 
   useEffect(() => {
@@ -532,18 +533,16 @@ export function PageView() {
         navigate('prev');
       } else if (e.key === 'Home' && availablePages.length > 0) {
         e.preventDefault();
-        hideChromeIfUnlocked();
         setCurrentPage(availablePages[0]);
       } else if (e.key === 'End' && availablePages.length > 0) {
         e.preventDefault();
-        hideChromeIfUnlocked();
         setCurrentPage(availablePages[availablePages.length - 1]);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [availablePages, hideChromeIfUnlocked, navigate, setCurrentPage]);
+  }, [availablePages, navigate, setCurrentPage]);
 
   const handleSelectTerm = useCallback(
     (sentence: Sentence, term: Term, anchorEl: HTMLElement, termKey: string) => {
@@ -646,7 +645,7 @@ export function PageView() {
       setActiveBubble(null);
       clearHoverTimers();
       const caption = findCaptionForImage(pageData, block, lang);
-      setLightbox({ block, src, caption });
+      setLightbox({ pageNumber: pageData.page, block, src, caption });
     },
     [clearHoverTimers, lang]
   );
@@ -797,7 +796,6 @@ export function PageView() {
       cancelTurnAnimation();
       setActiveBubble(null);
       clearHoverTimers();
-      hideChromeIfUnlocked();
       animCounterRef.current += 1;
       gesture.interactiveStarted = true;
       setTurnSession({
@@ -850,7 +848,6 @@ export function PageView() {
           commitSyncTargetRef.current = targetPage;
           setDisplayedPage(targetPage);
           setTurnSession(null);
-          hideChromeIfUnlocked();
           setCurrentPage(targetPage);
         });
       } else {
@@ -910,9 +907,6 @@ export function PageView() {
       if (action === 'prev' || action === 'next') {
         suppressClicksBriefly(80);
         navigate(action);
-      } else if (action === 'toggle-chrome') {
-        suppressClicksBriefly(80);
-        ui.toggleChromeVisible();
       }
     }
   };
@@ -1059,7 +1053,7 @@ export function PageView() {
           lang={lang}
           translateLabels={translateLabels}
           pagesData={pagesData}
-          reducedMotion={prefersReducedMotion()}
+          reducedMotion={prefersReducedMotion() || Boolean(turnSession.fadeOnly)}
           initialProgress={turnSession.initialProgress}
           initialDragY={turnSession.initialDragY}
         />
@@ -1092,6 +1086,7 @@ export function PageView() {
 
       {lightbox && (
         <ImageLightbox
+          pageNumber={lightbox.pageNumber}
           block={lightbox.block}
           src={lightbox.src}
           caption={lightbox.caption}

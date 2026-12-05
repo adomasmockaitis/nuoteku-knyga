@@ -9,7 +9,7 @@ export const EDGE_TAP_RATIO = 0.18;
 export type SwipeDirection = 'next' | 'prev';
 export type SwipeAxis = 'pending' | 'horizontal' | 'vertical';
 export type TapZone = 'prev' | 'next' | 'center';
-export type TapAction = 'prev' | 'next' | 'toggle-chrome' | 'ignore';
+export type TapAction = 'prev' | 'next' | 'ignore';
 
 export interface VelocitySample {
   x: number;
@@ -127,7 +127,7 @@ export function evaluateTap({
     return 'ignore';
   }
   const zone = resolveTapZone(relX);
-  return zone === 'center' ? 'toggle-chrome' : zone;
+  return zone === 'center' ? 'ignore' : zone;
 }
 
 export function easeInOutCubic(t: number): number {
