@@ -7,11 +7,11 @@ import {
   useState,
 } from 'react';
 
-const UNIFORM_ROLES = ['body', 'list', 'caption', 'infobox'];
 import { UI_STRINGS } from '../i18n';
 import '../styles/reader.css';
 import type { BookPage, ImageBlock, Language, Sentence, ShapeBlock, Term } from '../types/book';
 import { useUiStore } from '../ui/uiStore';
+import { type FlowItem, layoutFlow } from '../utils/pageFlow';
 import { ImageBlockView } from './ImageBlockView';
 import { SvgBlockView } from './SvgBlockView';
 import { COLOR_VAR, TextBlockView } from './TextBlockView';
@@ -131,20 +131,69 @@ export function BookPageRenderer({
     return () => window.removeEventListener('resize', measure);
   }, []);
 
-  // Einheitliche Schriftgröße je Seite: Fließtext-Blöcke, die AutoFit verkleinert hat, geben
-  // die Größe für alle Fließtext-Blöcke der Seite vor (läuft nach den AutoFits der Kinder).
+  const [fontsTick, setFontsTick] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    document.fonts?.ready.then(() => alive && setFontsTick((n) => n + 1));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Seitenlayout: Blöcke rücken nach, wenn Text höher wird als im Buch (nie Überlappung).
+  // Passt die Seite dann nicht mehr über die Fußzeile, wird die Schrift der Seite einheitlich
+  // verkleinert (Binärsuche), bis alles passt.
   useLayoutEffect(() => {
-    const el = frameRef.current;
-    if (!el || containerWidth === 0) return;
-    const blocks = Array.from(
-      el.querySelectorAll<HTMLElement>(UNIFORM_ROLES.map((r) => `[data-role="${r}"]`).join(','))
+    const frame = frameRef.current;
+    if (!frame || containerWidth === 0) return;
+    const H = frame.clientHeight;
+    if (!H) return;
+    const isChrome = (role?: string) => role === 'runningHead' || role === 'pageNumber';
+    const els = new Map<string, HTMLElement>();
+    for (const el of Array.from(frame.querySelectorAll<HTMLElement>(':scope > [data-block-id]'))) {
+      els.set(el.dataset.blockId!, el);
+    }
+    const flowBlocks = pageData.blocks.filter(
+      (b) => els.has(b.id) && !(b.type === 'text' && isChrome(b.role))
     );
-    if (blocks.length < 2) return;
-    const scales = blocks.map((b) => parseFloat(b.style.getPropertyValue('--autofit-scale')) || 1);
-    const min = Math.min(...scales);
-    if (min >= 1) return;
-    for (const b of blocks) b.style.setProperty('--autofit-scale', String(min));
-  }, [containerWidth, lang, pageData]);
+    if (flowBlocks.length === 0) return;
+    const footTop = pageData.blocks
+      .filter((b) => b.type === 'text' && isChrome(b.role) && b.bbox.y > 0.8)
+      .reduce((m, b) => Math.min(m, b.bbox.y), 1);
+    const dataBottom = flowBlocks.reduce((m, b) => Math.max(m, b.bbox.y + b.bbox.h), 0);
+    const limit = Math.max(footTop < 1 ? footTop - 0.014 : 0.99, dataBottom);
+
+    const measure = (scale: number) => {
+      frame.style.setProperty('--page-scale', String(scale));
+      const items: FlowItem[] = flowBlocks.map((b) => ({
+        id: b.id,
+        kind: b.type,
+        x: b.bbox.x,
+        y: b.bbox.y,
+        w: b.bbox.w,
+        h: b.bbox.h,
+        actualH: b.type === 'text' ? els.get(b.id)!.offsetHeight / H : b.bbox.h,
+      }));
+      return layoutFlow(items);
+    };
+
+    let result = measure(1);
+    if (result.bottom > limit + 0.001) {
+      let lo = 0.5;
+      let hi = 1;
+      for (let i = 0; i < 8; i++) {
+        const mid = (lo + hi) / 2;
+        if (measure(mid).bottom > limit + 0.001) hi = mid;
+        else lo = mid;
+      }
+      result = measure(lo);
+    }
+    for (const b of flowBlocks) {
+      const el = els.get(b.id)!;
+      el.style.top = `${result.top[b.id] * 100}%`;
+      if (b.type === 'shape') el.style.height = `${result.height[b.id] * 100}%`;
+    }
+  }, [containerWidth, lang, pageData, fontsTick]);
 
   const t = UI_STRINGS[lang];
   const bgClass =

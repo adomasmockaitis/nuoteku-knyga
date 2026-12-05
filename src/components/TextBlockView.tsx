@@ -3,12 +3,10 @@ import {
   Fragment,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
-  useLayoutEffect,
   useMemo,
   useRef,
 } from 'react';
 import type { Language, Sentence, Term, TextBlock, TextRole } from '../types/book';
-import { getCachedAutoFit, setCachedAutoFit } from '../utils/autoFitCache';
 import {
   collectSentenceStyles,
   type InlineStyleKind,
@@ -195,9 +193,7 @@ function listMarkerFor(
 
 export function TextBlockView({
   block,
-  pageNumber,
   lang,
-  containerWidth,
   activeSentenceId,
   activeTermKey,
   onSelectTerm,
@@ -212,7 +208,7 @@ export function TextBlockView({
   const letterSpacing = block.letterSpacing ?? defaults.letterSpacing;
   const align = block.align ?? defaults.align;
   const fontWeight = block.fontWeight ?? defaults.fontWeight;
-  const minFontScale = block.minFontScale ?? 0.82;
+  const isChrome = block.role === 'runningHead' || block.role === 'pageNumber';
 
   const paragraphOffsets = useMemo(() => {
     const offsets: number[][] = [];
@@ -228,75 +224,14 @@ export function TextBlockView({
     return offsets;
   }, [block.paragraphs, lang]);
 
-  useLayoutEffect(() => {
-    const el = blockRef.current;
-    if (!el || el.clientHeight === 0 || el.clientWidth === 0) return;
-
-    const cached =
-      containerWidth > 0
-        ? getCachedAutoFit(pageNumber, block.id, lang, containerWidth)
-        : undefined;
-
-    if (cached) {
-      el.style.setProperty('--autofit-scale', String(cached.fontScale));
-      el.style.setProperty('--autofit-lh', String(cached.lineHeight));
-      return;
-    }
-
-    let fontScale = 1;
-    let lineHeight = baseLineHeight;
-    el.style.setProperty('--autofit-scale', '1');
-    el.style.setProperty('--autofit-lh', String(lineHeight));
-
-    const hasColumns = (block.columns ?? 1) > 1;
-    const isOverflowing = () =>
-      el.scrollHeight > el.clientHeight + 1 ||
-      (hasColumns && el.scrollWidth > el.clientWidth + 1);
-
-    while (isOverflowing() && fontScale > minFontScale + 0.001) {
-      fontScale = Math.max(minFontScale, Number((fontScale - 0.02).toFixed(2)));
-      el.style.setProperty('--autofit-scale', String(fontScale));
-    }
-
-    const minLh = Math.min(baseLineHeight, 1.15);
-    while (isOverflowing() && lineHeight > minLh + 0.001) {
-      lineHeight = Math.max(minLh, Number((lineHeight - 0.05).toFixed(2)));
-      el.style.setProperty('--autofit-lh', String(lineHeight));
-    }
-
-    if (isOverflowing() && import.meta.env.DEV) {
-      console.warn(
-        `[AutoFit] Überlauf trotz Minimum auf Seite ${pageNumber}, Block ${block.id} (${lang}): scroll=${el.scrollHeight}px > client=${el.clientHeight}px`
-      );
-    }
-
-    if (containerWidth > 0) {
-      setCachedAutoFit(pageNumber, block.id, lang, containerWidth, {
-        fontScale,
-        lineHeight,
-      });
-    }
-  }, [
-    baseFontSize,
-    baseLineHeight,
-    block.columns,
-    block.id,
-    block.paragraphs,
-    containerWidth,
-    lang,
-    minFontScale,
-    pageNumber,
-  ]);
-
   const style = {
     left: `${block.bbox.x * 100}%`,
     top: `${block.bbox.y * 100}%`,
     width: `${block.bbox.w * 100}%`,
-    height: `${block.bbox.h * 100}%`,
-    '--autofit-scale': 1,
-    '--autofit-lh': baseLineHeight,
-    fontSize: `calc(${baseFontSize}cqw * var(--autofit-scale, 1))`,
-    lineHeight: 'var(--autofit-lh)',
+    // Höhe ergibt sich aus dem Inhalt; das Seitenlayout (pageFlow) rückt Blöcke darunter nach.
+    minHeight: block.fill && block.fill !== 'none' ? `${block.bbox.h * 100}%` : undefined,
+    fontSize: isChrome ? `${baseFontSize}cqw` : `calc(${baseFontSize}cqw * var(--page-scale, 1))`,
+    lineHeight: baseLineHeight,
     fontWeight,
     letterSpacing: letterSpacing !== undefined ? `${letterSpacing}em` : undefined,
     textAlign: align,
