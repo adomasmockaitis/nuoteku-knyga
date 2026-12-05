@@ -1,7 +1,6 @@
 import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -11,6 +10,7 @@ import { UI_STRINGS } from '../i18n';
 import '../styles/reader.css';
 import type { BookPage, ImageBlock, Language, Sentence, ShapeBlock, Term } from '../types/book';
 import { useUiStore } from '../ui/uiStore';
+import { useFontVersion } from '../utils/fontVersion';
 import { type FlowItem, layoutFlow } from '../utils/pageFlow';
 import { ImageBlockView } from './ImageBlockView';
 import { SvgBlockView } from './SvgBlockView';
@@ -42,7 +42,6 @@ const flowCache = new Map<
   string,
   { scale: number; top: Record<string, number>; height: Record<string, number> }
 >();
-let fontsLoaded = false;
 
 function renderShape(block: ShapeBlock) {
   const baseStyle: CSSProperties = {
@@ -140,19 +139,8 @@ export function BookPageRenderer({
     return () => window.removeEventListener('resize', measure);
   }, []);
 
-  const [fontsTick, setFontsTick] = useState(fontsLoaded ? 1 : 0);
-  useEffect(() => {
-    if (fontsLoaded) return;
-    let alive = true;
-    document.fonts?.ready.then(() => {
-      fontsLoaded = true;
-      flowCache.clear();
-      if (alive) setFontsTick((n) => n + 1);
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
+  // Neu vermessen, sobald Schriften (auch litauische Zeichen) nachgeladen wurden.
+  const fontVersion = useFontVersion();
 
   // Seitenlayout: Blöcke rücken nach, wenn Text höher wird als im Buch (nie Überlappung).
   // Passt die Seite dann nicht mehr über die Fußzeile, wird die Schrift der Seite einheitlich
@@ -162,7 +150,7 @@ export function BookPageRenderer({
     if (!frame || containerWidth === 0) return;
     const H = frame.clientHeight;
     if (!H) return;
-    const cacheKey = `${pageData.page}:${lang}:${Math.round(containerWidth / 4)}:${fontsTick > 0}`;
+    const cacheKey = `${pageData.page}:${lang}:${Math.round(containerWidth / 4)}:${fontVersion}`;
     const isChrome = (role?: string) => role === 'runningHead' || role === 'pageNumber';
     const els = new Map<string, HTMLElement>();
     for (const el of Array.from(frame.querySelectorAll<HTMLElement>(':scope > [data-block-id]'))) {
@@ -222,7 +210,7 @@ export function BookPageRenderer({
     apply(scale, result.top, result.height);
     if (flowCache.size > 600) flowCache.clear();
     flowCache.set(cacheKey, { scale, top: result.top, height: result.height });
-  }, [containerWidth, lang, pageData, fontsTick]);
+  }, [containerWidth, lang, pageData, fontVersion]);
 
   const t = UI_STRINGS[lang];
   const bgClass =

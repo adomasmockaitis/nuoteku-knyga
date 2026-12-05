@@ -5,6 +5,7 @@ import '@fontsource/barlow/400-italic.css';
 import '@fontsource/barlow/500.css';
 import '@fontsource/barlow/600.css';
 import '@fontsource/barlow/700.css';
+import './utils/fontVersion';
 import { App } from './App';
 import './styles/theme.css';
 
