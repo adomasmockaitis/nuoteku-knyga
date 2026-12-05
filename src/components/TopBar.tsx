@@ -1,18 +1,34 @@
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { exportBackupToFile } from '../features/backup/backupService';
 import { UI_STRINGS } from '../i18n';
-import { NotesToolbar } from '../notes/NotesToolbar';
+import { resolveNotesTargetPage } from '../notes/targetPage';
+import { useNotesStore } from '../notes/useNotesStore';
 import { useAppStore } from '../store/useAppStore';
 import type { LayoutMode, Theme } from '../types/book';
 import { useUiStore } from '../ui/uiStore';
 import {
-  getAdjacentPage,
   getAvailablePages,
   getSpreadForPage,
   resolveTargetPage,
 } from '../utils/pagination';
+import {
+  IconBookmark,
+  IconCheck,
+  IconContents,
+  IconExport,
+  IconImport,
+  IconLogout,
+  IconMore,
+  IconPen,
+  IconPrint,
+  IconRedo,
+  IconUndo,
+} from './Icons';
 
 const THEMES: Theme[] = ['white', 'sepia', 'dark'];
+const AUTO_HIDE_DELAY_MS = 4000;
+
+type OpenPopover = 'none' | 'goto' | 'bookmark' | 'appearance' | 'more';
 
 export interface TopBarProps {
   onOpenToc?: () => void;
@@ -47,16 +63,26 @@ export function TopBar({
 
   const drawingMode = useUiStore((s) => s.drawingMode);
   const setDrawingMode = useUiStore((s) => s.setDrawingMode);
+  const overlayActive = useUiStore((s) => s.overlayActive);
+  const chromeVisible = useUiStore((s) => s.chromeVisible);
+  const chromeLocked = useUiStore((s) => s.chromeLocked);
+  const lastInteractionAt = useUiStore((s) => s.lastInteractionAt);
+  const setChromeLocked = useUiStore((s) => s.setChromeLocked);
+  const bumpChromeActivity = useUiStore((s) => s.bumpChromeActivity);
+
+  const notesActivePage = useNotesStore((s) => s.activePage);
+  const historyByPage = useNotesStore((s) => s.historyByPage);
+  const undo = useNotesStore((s) => s.undo);
+  const redo = useNotesStore((s) => s.redo);
 
   const [isLandscape, setIsLandscape] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth > window.innerHeight : false
   );
+  const [openPopover, setOpenPopover] = useState<OpenPopover>('none');
   const [pageInput, setPageInput] = useState('');
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [bookmarkMenuOpen, setBookmarkMenuOpen] = useState(false);
   const [exportStatus, setExportStatus] = useState<string | null>(null);
-  const settingsRef = useRef<HTMLDivElement>(null);
-  const bookmarkRef = useRef<HTMLDivElement>(null);
+
+  const headerRef = useRef<HTMLElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -70,33 +96,53 @@ export function TopBar({
     };
   }, []);
 
+  // Popover-Sperre an den Store melden (verhindert Auto-Hide bei geöffnetem Menü)
   useEffect(() => {
-    if (!settingsOpen && !bookmarkMenuOpen) return;
-    const handlePointerDown = (e: PointerEvent) => {
-      if (settingsOpen && settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
-        setSettingsOpen(false);
+    setChromeLocked(openPopover !== 'none');
+    return () => {
+      useUiStore.getState().setChromeLocked(false);
+    };
+  }, [openPopover, setChromeLocked]);
+
+  // Im Zeichenmodus Popovers schließen
+  useEffect(() => {
+    if (drawingMode) {
+      setOpenPopover('none');
+    }
+  }, [drawingMode]);
+
+  // Immersiver 4-Sekunden-Timer
+  useEffect(() => {
+    if (!chromeVisible || drawingMode || overlayActive || chromeLocked) return;
+    const timer = window.setTimeout(() => {
+      const ui = useUiStore.getState();
+      if (!ui.drawingMode && !ui.overlayActive && !ui.chromeLocked) {
+        ui.setChromeVisible(false);
       }
-      if (
-        bookmarkMenuOpen &&
-        bookmarkRef.current &&
-        !bookmarkRef.current.contains(e.target as Node)
-      ) {
-        setBookmarkMenuOpen(false);
+    }, AUTO_HIDE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [chromeVisible, drawingMode, overlayActive, chromeLocked, lastInteractionAt]);
+
+  // Popovers bei Tap daneben oder Escape schließen
+  useEffect(() => {
+    if (openPopover === 'none') return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
+        setOpenPopover('none');
       }
     };
-    const handleKey = (e: KeyboardEvent) => {
+    const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setSettingsOpen(false);
-        setBookmarkMenuOpen(false);
+        setOpenPopover('none');
       }
     };
     document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKey);
+    document.addEventListener('keydown', handleKeyDown);
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown);
-      document.removeEventListener('keydown', handleKey);
+      document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [settingsOpen, bookmarkMenuOpen]);
+  }, [openPopover]);
 
   const availablePages = useMemo(
     () => (manifest ? getAvailablePages(manifest) : []),
@@ -110,8 +156,13 @@ export function TopBar({
     [activePage, availablePages, isDouble]
   );
 
-  const prevPage = getAdjacentPage(availablePages, activePage, isDouble, 'prev');
-  const nextPage = getAdjacentPage(availablePages, activePage, isDouble, 'next');
+  const targetNotesPage = useMemo(
+    () => resolveNotesTargetPage(spread, notesActivePage, currentPage),
+    [spread, notesActivePage, currentPage]
+  );
+  const notesHistory = historyByPage[targetNotesPage];
+  const canUndo = (notesHistory?.past.length ?? 0) > 0;
+  const canRedo = (notesHistory?.future.length ?? 0) > 0;
 
   const t = UI_STRINGS[lang];
 
@@ -119,19 +170,6 @@ export function TopBar({
     spread && spread.pages.length === 2
       ? `${spread.pages[0]}–${spread.pages[1]}`
       : String(spread?.pages[0] ?? activePage);
-
-  const handleGoToSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    const parsed = Number.parseInt(pageInput.trim(), 10);
-    if (Number.isNaN(parsed)) return;
-    const resolved = resolveTargetPage(parsed, availablePages);
-    if (!resolved) return;
-    setCurrentPage(resolved.page);
-    if (!resolved.exact) {
-      setPageNotice(t.pageNotFoundJump(parsed, resolved.page));
-    }
-    setPageInput('');
-  };
 
   const visiblePages = useMemo(
     () => (spread ? spread.pages : [activePage]),
@@ -141,17 +179,42 @@ export function TopBar({
   const bookmarkedSet = useMemo(() => new Set(bookmarks.map((b) => b.page)), [bookmarks]);
   const anyVisibleBookmarked = visiblePages.some((p) => bookmarkedSet.has(p));
 
+  const togglePopover = (target: Exclude<OpenPopover, 'none'>) => {
+    bumpChromeActivity();
+    setOpenPopover((prev) => (prev === target ? 'none' : target));
+  };
+
+  const jumpToPage = (requested: number) => {
+    const resolved = resolveTargetPage(requested, availablePages);
+    if (!resolved) return;
+    setCurrentPage(resolved.page);
+    if (!resolved.exact) {
+      setPageNotice(t.pageNotFoundJump(requested, resolved.page));
+    }
+    setPageInput('');
+    setOpenPopover('none');
+  };
+
+  const handleGoToSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const parsed = Number.parseInt(pageInput.trim(), 10);
+    if (Number.isNaN(parsed)) return;
+    jumpToPage(parsed);
+  };
+
   const handleBookmarkClick = () => {
+    bumpChromeActivity();
     if (visiblePages.length <= 1) {
       const target = visiblePages[0] ?? activePage;
       toggleBookmark(target);
-      setBookmarkMenuOpen(false);
+      setOpenPopover('none');
     } else {
-      setBookmarkMenuOpen((prev) => !prev);
+      togglePopover('bookmark');
     }
   };
 
   const handleExportBackup = async () => {
+    bumpChromeActivity();
     await exportBackupToFile();
     setExportStatus(t.backupExportDone);
     window.setTimeout(() => setExportStatus(null), 3000);
@@ -162,7 +225,7 @@ export function TopBar({
     e.target.value = '';
     if (file && onImportBackupFile) {
       onImportBackupFile(file);
-      setSettingsOpen(false);
+      setOpenPopover('none');
     }
   };
 
@@ -172,271 +235,368 @@ export function TopBar({
     { mode: 'double', label: t.layoutDouble },
   ];
 
+  const effectiveVisible = drawingMode || overlayActive || chromeLocked || chromeVisible;
+
   return (
-    <header className="top-bar">
-      <div className="top-bar-left">
+    <header
+      ref={headerRef}
+      className={effectiveVisible ? 'top-bar' : 'top-bar top-bar--hidden'}
+      aria-hidden={!effectiveVisible}
+      onPointerDown={() => bumpChromeActivity()}
+    >
+      <div className="top-bar-leading">
         {onOpenToc && (
           <button
             type="button"
-            className={`icon-btn${tocOpen ? ' icon-btn--active' : ''}`}
+            className={`hig-icon-btn${tocOpen ? ' hig-icon-btn--active' : ''}`}
             aria-label={t.tocButton}
             title={t.tocButton}
             aria-expanded={tocOpen}
-            onClick={onOpenToc}
+            onClick={() => {
+              bumpChromeActivity();
+              setOpenPopover('none');
+              onOpenToc();
+            }}
           >
-            <svg className="top-bar-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <line x1="4" y1="6" x2="20" y2="6" />
-              <line x1="4" y1="12" x2="20" y2="12" />
-              <line x1="4" y1="18" x2="14" y2="18" />
-            </svg>
+            <IconContents size={22} />
           </button>
         )}
+      </div>
 
-        <span className="brand-title">{manifest?.title ?? t.appTitle}</span>
-
-        <div className="nav-group">
+      <div className="top-bar-center">
+        <div className="popover-anchor">
           <button
             type="button"
-            className="icon-btn"
-            aria-label={t.prevPage}
-            title={t.prevPage}
-            disabled={prevPage === null}
-            onClick={() => prevPage !== null && setCurrentPage(prevPage)}
+            className="page-indicator-btn"
+            aria-label={t.goToPage}
+            title={t.goToPage}
+            aria-expanded={openPopover === 'goto'}
+            aria-haspopup="dialog"
+            onClick={() => togglePopover('goto')}
           >
-            ‹
-          </button>
-
-          <form className="goto-form" onSubmit={handleGoToSubmit}>
-            <span className="page-badge" aria-live="polite">
+            <span aria-live="polite">
               {t.pageLabel} {spreadLabel}
             </span>
-            <input
-              type="number"
-              inputMode="numeric"
-              min={0}
-              className="goto-input"
-              aria-label={t.goToPage}
-              placeholder={t.goToPagePlaceholder}
-              value={pageInput}
-              onChange={(e) => setPageInput(e.target.value)}
-            />
-            <button type="submit" className="goto-btn" disabled={!pageInput.trim()}>
-              →
-            </button>
-          </form>
-
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={t.nextPage}
-            title={t.nextPage}
-            disabled={nextPage === null}
-            onClick={() => nextPage !== null && setCurrentPage(nextPage)}
-          >
-            ›
-          </button>
-        </div>
-      </div>
-
-      <div className="top-bar-right">
-        <button
-          type="button"
-          className={`icon-btn${drawingMode ? ' icon-btn--active' : ''}`}
-          aria-label={t.drawingMode}
-          title={t.drawingMode}
-          aria-pressed={drawingMode}
-          onClick={() => setDrawingMode(!drawingMode)}
-        >
-          <svg className="top-bar-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M12 20h9" />
-            <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4 12.5-12.5z" />
-          </svg>
-        </button>
-
-        <div className="bookmark-wrap" ref={bookmarkRef}>
-          <button
-            type="button"
-            className={`icon-btn${anyVisibleBookmarked ? ' icon-btn--active' : ''}`}
-            aria-label={anyVisibleBookmarked ? t.bookmarkRemove : t.bookmarkAdd}
-            title={anyVisibleBookmarked ? t.bookmarkRemove : t.bookmarkAdd}
-            aria-pressed={visiblePages.length <= 1 ? anyVisibleBookmarked : undefined}
-            aria-expanded={visiblePages.length > 1 ? bookmarkMenuOpen : undefined}
-            onClick={handleBookmarkClick}
-          >
-            <svg
-              className="top-bar-icon-svg"
-              viewBox="0 0 24 24"
-              fill={anyVisibleBookmarked ? 'currentColor' : 'none'}
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
-            </svg>
           </button>
 
-          {bookmarkMenuOpen && visiblePages.length > 1 && (
-            <div className="bookmark-popover" role="dialog" aria-label={t.bookmarkSelectPage}>
-              <span className="bookmark-popover-title">{t.bookmarkSelectPage}</span>
-              {visiblePages.map((p) => {
-                const marked = bookmarkedSet.has(p);
-                return (
-                  <button
-                    key={p}
-                    type="button"
-                    className="ghost-btn bookmark-popover-btn"
-                    aria-pressed={marked}
-                    onClick={() => {
-                      toggleBookmark(p);
-                      setBookmarkMenuOpen(false);
-                    }}
-                  >
-                    <span>
-                      {t.pageLabel} {p}
-                    </span>
-                    <span>{marked ? '★' : '☆'}</span>
-                  </button>
-                );
-              })}
+          {openPopover === 'goto' && (
+            <div className="hig-popover hig-popover--center goto-popover" role="dialog" aria-label={t.goToPage}>
+              <form className="goto-popover-form" onSubmit={handleGoToSubmit}>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={0}
+                  className="goto-popover-input"
+                  aria-label={t.goToPage}
+                  placeholder={t.goToPagePlaceholder}
+                  value={pageInput}
+                  onChange={(e) => setPageInput(e.target.value)}
+                />
+                <button type="submit" className="hig-text-btn hig-text-btn--bold" disabled={!pageInput.trim()}>
+                  {t.goToSubmit}
+                </button>
+              </form>
+              {availablePages.length > 0 && (
+                <ul className="goto-page-list" role="listbox" aria-label={t.goToPage}>
+                  {availablePages.map((p) => {
+                    const isCurrent = visiblePages.includes(p);
+                    return (
+                      <li key={p}>
+                        <button
+                          type="button"
+                          className={`goto-page-row${isCurrent ? ' goto-page-row--active' : ''}`}
+                          onClick={() => jumpToPage(p)}
+                        >
+                          <span>{p === 0 ? t.coverPage : `${t.pageLabel} ${p}`}</span>
+                          {isCurrent && <IconCheck size={16} />}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
           )}
         </div>
+      </div>
 
-        {onOpenPrint && (
-          <button
-            type="button"
-            className="icon-btn"
-            aria-label={t.printButton}
-            title={t.printButton}
-            onClick={onOpenPrint}
-          >
-            <svg className="top-bar-icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <polyline points="6 9 6 2 18 2 18 9" />
-              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
-              <rect x="6" y="14" width="12" height="8" />
-            </svg>
-          </button>
-        )}
-
-        <div className="segmented" role="group" aria-label="Sprache / Kalba">
-          <button
-            type="button"
-            className="segmented-btn"
-            aria-pressed={lang === 'de'}
-            onClick={() => setLang('de')}
-          >
-            DE
-          </button>
-          <button
-            type="button"
-            className="segmented-btn"
-            aria-pressed={lang === 'lt'}
-            onClick={() => setLang('lt')}
-          >
-            LT
-          </button>
-        </div>
-
-        <div className="segmented" role="group" aria-label={t.layoutLabel}>
-          {layoutOptions.map((opt) => (
+      <div className="top-bar-trailing">
+        {drawingMode ? (
+          <>
             <button
-              key={opt.mode}
               type="button"
-              className="segmented-btn"
-              aria-pressed={layoutMode === opt.mode}
-              onClick={() => setLayoutMode(opt.mode)}
+              className="hig-icon-btn"
+              aria-label={t.undo}
+              title={t.undo}
+              disabled={!canUndo}
+              onClick={() => {
+                bumpChromeActivity();
+                undo(targetNotesPage);
+              }}
             >
-              {opt.label}
+              <IconUndo size={22} />
             </button>
-          ))}
-        </div>
-
-        <div className="settings-wrap" ref={settingsRef}>
-          <button
-            type="button"
-            className="ghost-btn"
-            aria-expanded={settingsOpen}
-            aria-haspopup="dialog"
-            onClick={() => setSettingsOpen((prev) => !prev)}
-          >
-            ⚙ {t.settings}
-          </button>
-
-          {settingsOpen && (
-            <div className="settings-popover" role="dialog" aria-label={t.settings}>
-              <div className="settings-section">
-                <span className="settings-label">{t.themeLabel}</span>
-                <div className="segmented" role="group" aria-label={t.themeLabel}>
-                  {THEMES.map((item) => (
-                    <button
-                      key={item}
-                      type="button"
-                      className="segmented-btn"
-                      aria-pressed={theme === item}
-                      onClick={() => setTheme(item)}
-                    >
-                      {t.themes[item]}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <label className="settings-toggle">
-                <input
-                  type="checkbox"
-                  checked={translateLabels}
-                  onChange={(e) => setTranslateLabels(e.target.checked)}
-                />
-                <span>{t.translateLabels}</span>
-              </label>
-
-              <div className="settings-section">
-                <span className="settings-label">{t.backupSection}</span>
-                <div className="settings-backup-actions">
-                  <button
-                    type="button"
-                    className="ghost-btn"
-                    onClick={() => void handleExportBackup()}
-                  >
-                    {t.backupExport}
-                  </button>
-                  <button
-                    type="button"
-                    className="ghost-btn"
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    {t.backupImport}
-                  </button>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".json,application/json"
-                    className="hidden-file-input"
-                    onChange={handleFileChange}
-                  />
-                </div>
-                {(exportStatus || backupNotice) && (
-                  <span className="settings-feedback" role="status">
-                    {exportStatus ?? backupNotice}
-                  </span>
-                )}
-              </div>
-
+            <button
+              type="button"
+              className="hig-icon-btn"
+              aria-label={t.redo}
+              title={t.redo}
+              disabled={!canRedo}
+              onClick={() => {
+                bumpChromeActivity();
+                redo(targetNotesPage);
+              }}
+            >
+              <IconRedo size={22} />
+            </button>
+            <button
+              type="button"
+              className="top-bar-done-btn"
+              aria-label={t.closeToolbar}
+              title={t.closeToolbar}
+              onClick={() => {
+                bumpChromeActivity();
+                setDrawingMode(false);
+              }}
+            >
+              {t.done}
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="hig-segmented hig-segmented--lang" role="group" aria-label="Sprache / Kalba">
               <button
                 type="button"
-                className="ghost-btn settings-logout"
-                onClick={() => void logout()}
+                className="hig-segmented-btn"
+                aria-pressed={lang === 'de'}
+                onClick={() => {
+                  bumpChromeActivity();
+                  setLang('de');
+                }}
               >
-                {t.logout}
+                DE
+              </button>
+              <button
+                type="button"
+                className="hig-segmented-btn"
+                aria-pressed={lang === 'lt'}
+                onClick={() => {
+                  bumpChromeActivity();
+                  setLang('lt');
+                }}
+              >
+                LT
               </button>
             </div>
-          )}
-        </div>
-      </div>
 
-      <NotesToolbar />
+            <button
+              type="button"
+              className="hig-icon-btn"
+              aria-label={t.drawingMode}
+              title={t.drawingMode}
+              aria-pressed={drawingMode}
+              onClick={() => {
+                setOpenPopover('none');
+                setDrawingMode(true);
+              }}
+            >
+              <IconPen size={22} />
+            </button>
+
+            <div className="popover-anchor">
+              <button
+                type="button"
+                className={`hig-icon-btn${anyVisibleBookmarked ? ' hig-icon-btn--active' : ''}`}
+                aria-label={anyVisibleBookmarked ? t.bookmarkRemove : t.bookmarkAdd}
+                title={anyVisibleBookmarked ? t.bookmarkRemove : t.bookmarkAdd}
+                aria-pressed={visiblePages.length <= 1 ? anyVisibleBookmarked : undefined}
+                aria-expanded={visiblePages.length > 1 ? openPopover === 'bookmark' : undefined}
+                onClick={handleBookmarkClick}
+              >
+                <IconBookmark size={22} filled={anyVisibleBookmarked} />
+              </button>
+
+              {openPopover === 'bookmark' && visiblePages.length > 1 && (
+                <div className="hig-popover hig-popover--right bookmark-popover" role="dialog" aria-label={t.bookmarkSelectPage}>
+                  <span className="popover-section-title">{t.bookmarkSelectPage}</span>
+                  {visiblePages.map((p) => {
+                    const marked = bookmarkedSet.has(p);
+                    return (
+                      <button
+                        key={p}
+                        type="button"
+                        className="hig-menu-item"
+                        aria-pressed={marked}
+                        onClick={() => {
+                          toggleBookmark(p);
+                          setOpenPopover('none');
+                        }}
+                      >
+                        <span>
+                          {t.pageLabel} {p}
+                        </span>
+                        <IconBookmark size={18} filled={marked} />
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="popover-anchor">
+              <button
+                type="button"
+                className={`hig-icon-btn hig-aa-btn${openPopover === 'appearance' ? ' hig-icon-btn--active' : ''}`}
+                aria-label={t.appearanceLabel}
+                title={t.appearanceLabel}
+                aria-expanded={openPopover === 'appearance'}
+                aria-haspopup="dialog"
+                onClick={() => togglePopover('appearance')}
+              >
+                <span aria-hidden="true">Aa</span>
+              </button>
+
+              {openPopover === 'appearance' && (
+                <div className="hig-popover hig-popover--right appearance-popover" role="dialog" aria-label={t.appearanceLabel}>
+                  <div className="popover-section">
+                    <span className="popover-section-title">{t.themeLabel}</span>
+                    <div className="hig-theme-circles" role="group" aria-label={t.themeLabel}>
+                      {THEMES.map((item) => {
+                        const selected = theme === item;
+                        return (
+                          <button
+                            key={item}
+                            type="button"
+                            className={`hig-theme-option${selected ? ' hig-theme-option--active' : ''}`}
+                            aria-label={t.themes[item]}
+                            aria-pressed={selected}
+                            onClick={() => setTheme(item)}
+                          >
+                            <span className={`hig-theme-swatch hig-theme-swatch--${item}`}>
+                              {selected && <IconCheck size={16} />}
+                            </span>
+                            <span className="hig-theme-name">{t.themes[item]}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="popover-divider" />
+
+                  <div className="popover-section">
+                    <span className="popover-section-title">{t.layoutLabel}</span>
+                    <div className="hig-segmented hig-segmented--full" role="group" aria-label={t.layoutLabel}>
+                      {layoutOptions.map((opt) => (
+                        <button
+                          key={opt.mode}
+                          type="button"
+                          className="hig-segmented-btn"
+                          aria-pressed={layoutMode === opt.mode}
+                          onClick={() => setLayoutMode(opt.mode)}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="popover-divider" />
+
+                  <label className="hig-switch-row">
+                    <span>{t.translateLabels}</span>
+                    <span className="hig-switch">
+                      <input
+                        type="checkbox"
+                        checked={translateLabels}
+                        onChange={(e) => setTranslateLabels(e.target.checked)}
+                      />
+                      <span className="hig-switch-track" aria-hidden="true" />
+                    </span>
+                  </label>
+                </div>
+              )}
+            </div>
+
+            <div className="popover-anchor">
+              <button
+                type="button"
+                className={`hig-icon-btn${openPopover === 'more' ? ' hig-icon-btn--active' : ''}`}
+                aria-label={t.moreButton}
+                title={t.moreButton}
+                aria-expanded={openPopover === 'more'}
+                aria-haspopup="menu"
+                onClick={() => togglePopover('more')}
+              >
+                <IconMore size={22} />
+              </button>
+
+              {openPopover === 'more' && (
+                <div className="hig-popover hig-popover--right hig-menu" role="menu" aria-label={t.moreButton}>
+                  {onOpenPrint && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="hig-menu-item"
+                      onClick={() => {
+                        setOpenPopover('none');
+                        onOpenPrint();
+                      }}
+                    >
+                      <span>{t.printButton}</span>
+                      <IconPrint size={20} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="hig-menu-item"
+                    onClick={() => void handleExportBackup()}
+                  >
+                    <span>{t.backupExport}</span>
+                    <IconExport size={20} />
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="hig-menu-item"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <span>{t.backupImport}</span>
+                    <IconImport size={20} />
+                  </button>
+                  {(exportStatus || backupNotice) && (
+                    <span className="settings-feedback" role="status">
+                      {exportStatus ?? backupNotice}
+                    </span>
+                  )}
+                  <div className="popover-divider" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="hig-menu-item hig-menu-item--destructive"
+                    onClick={() => {
+                      setOpenPopover('none');
+                      void logout();
+                    }}
+                  >
+                    <span>{t.logout}</span>
+                    <IconLogout size={20} />
+                  </button>
+                </div>
+              )}
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden-file-input"
+                onChange={handleFileChange}
+              />
+            </div>
+          </>
+        )}
+      </div>
     </header>
   );
 }

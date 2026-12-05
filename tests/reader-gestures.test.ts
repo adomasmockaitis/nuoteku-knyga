@@ -1,26 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import { findCaptionForImage } from '../src/reader/ImageLightbox';
 import {
   classifySwipeAxis,
   computeSwipeProgress,
   computeVelocity,
   easeInOutCubic,
+  evaluateTap,
   isSwipePointerAllowed,
+  isTapGesture,
   resolveEdgeTapDirection,
+  resolveTapZone,
   shouldCommitSwipe,
 } from '../src/reader/swipeLogic';
-import {
-  BOOK_MAX_ZOOM,
-  BOOK_MIN_ZOOM,
-  clampPan,
-  clampZoom,
-  findCaptionForImage,
-  INITIAL_ZOOM_STATE,
-  LIGHTBOX_MAX_ZOOM,
-  LIGHTBOX_MIN_ZOOM,
-  stepZoom,
-  zoomAtPoint,
-  zoomCenteredOnPoint,
-} from '../src/reader/zoomLogic';
 import type { ImageBlock } from '../src/types/book';
 import { getAdjacentSpread, getAvailablePages } from '../src/utils/pagination';
 import { SAMPLE_MANIFEST_40_42, SAMPLE_PAGE_40 } from './fixtures/sampleBook';
@@ -33,9 +24,10 @@ describe('swipeLogic (pure gesture & threshold logic)', () => {
     expect(isSwipePointerAllowed('')).toBe(false);
   });
 
-  it('klassifiziert Achsen und fängt vertikale Gesten nicht ab', () => {
+  it('klassifiziert Achsen erst ab 10 px und fängt vertikale Gesten nicht ab', () => {
     expect(classifySwipeAxis(4, 5)).toBe('pending');
-    expect(classifySwipeAxis(40, 10)).toBe('horizontal');
+    expect(classifySwipeAxis(6, 7)).toBe('pending');
+    expect(classifySwipeAxis(12, 2)).toBe('horizontal');
     expect(classifySwipeAxis(-45, 15)).toBe('horizontal');
     expect(classifySwipeAxis(10, 45)).toBe('vertical');
     expect(classifySwipeAxis(20, 20)).toBe('vertical');
@@ -49,8 +41,7 @@ describe('swipeLogic (pure gesture & threshold logic)', () => {
     expect(computeSwipeProgress(-50, 500, 'prev')).toBe(0);
   });
 
-  it('entscheidet Blättern über >30 % Schwelle oder schnelle Velocity', () => {
-    // > 30% commits even with zero velocity
+  it('entscheidet Blättern über >30 % Schwelle, >0,4 px/ms Velocity und pointercancel', () => {
     expect(
       shouldCommitSwipe({ progress: 0.31, velocityPxPerMs: 0, direction: 'next' })
     ).toBe(true);
@@ -58,7 +49,6 @@ describe('swipeLogic (pure gesture & threshold logic)', () => {
       shouldCommitSwipe({ progress: 0.31, velocityPxPerMs: 0, direction: 'prev' })
     ).toBe(true);
 
-    // <= 30% with slow velocity springs back
     expect(
       shouldCommitSwipe({ progress: 0.3, velocityPxPerMs: -0.1, direction: 'next' })
     ).toBe(false);
@@ -66,21 +56,69 @@ describe('swipeLogic (pure gesture & threshold logic)', () => {
       shouldCommitSwipe({ progress: 0.25, velocityPxPerMs: 0.1, direction: 'prev' })
     ).toBe(false);
 
-    // Fast flick commits even below 30% (above 5% progress)
+    // Schneller Wisch (> 0,4 px/ms) blättert auch unter 30 % um
     expect(
-      shouldCommitSwipe({ progress: 0.12, velocityPxPerMs: -0.7, direction: 'next' })
+      shouldCommitSwipe({ progress: 0.12, velocityPxPerMs: -0.45, direction: 'next' })
     ).toBe(true);
     expect(
-      shouldCommitSwipe({ progress: 0.12, velocityPxPerMs: 0.7, direction: 'prev' })
+      shouldCommitSwipe({ progress: 0.12, velocityPxPerMs: 0.45, direction: 'prev' })
     ).toBe(true);
 
-    // Flick back against turn direction cancels even above 30%
+    // Gegen-Flick bricht ab
     expect(
       shouldCommitSwipe({ progress: 0.45, velocityPxPerMs: 0.8, direction: 'next' })
     ).toBe(false);
+
+    // pointercancel federt immer zurück
+    expect(
+      shouldCommitSwipe({
+        progress: 0.8,
+        velocityPxPerMs: -1.5,
+        direction: 'next',
+        cancelled: true,
+      })
+    ).toBe(false);
   });
 
-  it('berechnet Velocity aus Samples und erkennt 12-%-Randtipps', () => {
+  it('wertet Taps sofort aus: äußere 18 % links/rechts, Mitte = Chrome, Bild/Begriff = ignore', () => {
+    expect(isTapGesture(3, 4, 120)).toBe(true);
+    expect(isTapGesture(10, 0, 120)).toBe(false);
+    expect(isTapGesture(2, 2, 350)).toBe(false);
+
+    expect(resolveTapZone(0.05)).toBe('prev');
+    expect(resolveTapZone(0.18)).toBe('prev');
+    expect(resolveTapZone(0.5)).toBe('center');
+    expect(resolveTapZone(0.82)).toBe('next');
+    expect(resolveTapZone(0.99)).toBe('next');
+
+    expect(
+      evaluateTap({ dx: 2, dy: 1, durationMs: 120, relX: 0.1, isInteractiveTarget: false })
+    ).toBe('prev');
+    expect(
+      evaluateTap({ dx: -2, dy: 2, durationMs: 120, relX: 0.9, isInteractiveTarget: false })
+    ).toBe('next');
+    expect(
+      evaluateTap({ dx: 0, dy: 0, durationMs: 80, relX: 0.5, isInteractiveTarget: false })
+    ).toBe('toggle-chrome');
+
+    // Tippen auf Bild oder Begriff im Randbereich darf nicht blättern
+    expect(
+      evaluateTap({ dx: 0, dy: 0, durationMs: 80, relX: 0.08, isInteractiveTarget: true })
+    ).toBe('ignore');
+    expect(
+      evaluateTap({ dx: 0, dy: 0, durationMs: 80, relX: 0.5, isInteractiveTarget: true })
+    ).toBe('ignore');
+
+    // Zu lange Bewegung oder Dauer -> kein Tap
+    expect(
+      evaluateTap({ dx: 12, dy: 0, durationMs: 80, relX: 0.9, isInteractiveTarget: false })
+    ).toBe('ignore');
+    expect(
+      evaluateTap({ dx: 0, dy: 0, durationMs: 400, relX: 0.5, isInteractiveTarget: false })
+    ).toBe('ignore');
+  });
+
+  it('berechnet Velocity aus Samples und erkennt 18-%-Randtipps', () => {
     const v = computeVelocity([
       { x: 300, t: 100 },
       { x: 260, t: 140 },
@@ -89,9 +127,9 @@ describe('swipeLogic (pure gesture & threshold logic)', () => {
     expect(v).toBeCloseTo(-1.25);
 
     expect(resolveEdgeTapDirection(0.05)).toBe('prev');
-    expect(resolveEdgeTapDirection(0.12)).toBe('prev');
+    expect(resolveEdgeTapDirection(0.18)).toBe('prev');
     expect(resolveEdgeTapDirection(0.5)).toBeNull();
-    expect(resolveEdgeTapDirection(0.88)).toBe('next');
+    expect(resolveEdgeTapDirection(0.82)).toBe('next');
     expect(resolveEdgeTapDirection(0.99)).toBe('next');
 
     expect(easeInOutCubic(0)).toBe(0);
@@ -100,46 +138,7 @@ describe('swipeLogic (pure gesture & threshold logic)', () => {
   });
 });
 
-describe('zoomLogic & adjacent spread helper', () => {
-  const bounds = {
-    contentWidth: 800,
-    contentHeight: 600,
-    viewportWidth: 800,
-    viewportHeight: 600,
-  };
-
-  it('begrenzt Buch-Zoom (1–4x) und Lightbox-Zoom (1–6x)', () => {
-    expect(clampZoom(0.4, BOOK_MIN_ZOOM, BOOK_MAX_ZOOM)).toBe(1);
-    expect(clampZoom(2.5, BOOK_MIN_ZOOM, BOOK_MAX_ZOOM)).toBe(2.5);
-    expect(clampZoom(9, BOOK_MIN_ZOOM, BOOK_MAX_ZOOM)).toBe(4);
-    expect(clampZoom(Number.NaN, BOOK_MIN_ZOOM, BOOK_MAX_ZOOM)).toBe(1);
-
-    expect(clampZoom(0.2, LIGHTBOX_MIN_ZOOM, LIGHTBOX_MAX_ZOOM)).toBe(1);
-    expect(clampZoom(5.5, LIGHTBOX_MIN_ZOOM, LIGHTBOX_MAX_ZOOM)).toBe(5.5);
-    expect(clampZoom(12, LIGHTBOX_MIN_ZOOM, LIGHTBOX_MAX_ZOOM)).toBe(6);
-  });
-
-  it('begrenzt Pan bei 1x auf 0 und bei Zoom auf die Inhaltsgrenzen', () => {
-    expect(clampPan(120, -80, 1, bounds)).toEqual({ tx: 0, ty: 0 });
-    expect(clampPan(999, -999, 2, bounds)).toEqual({ tx: 400, ty: -300 });
-    expect(clampPan(-150, 100, 2, bounds)).toEqual({ tx: -150, ty: 100 });
-  });
-
-  it('zoomt auf einen Punkt und zentriert bei Doppeltipp', () => {
-    const zoomed = zoomAtPoint(INITIAL_ZOOM_STATE, 2, 100, -50, bounds);
-    expect(zoomed.scale).toBe(2);
-    expect(zoomed.tx).toBe(-100);
-    expect(zoomed.ty).toBe(50);
-
-    const centered = zoomCenteredOnPoint(INITIAL_ZOOM_STATE, 2.5, 120, 80, bounds);
-    expect(centered.scale).toBe(2.5);
-    expect(centered.tx).toBe(-300);
-    expect(centered.ty).toBe(-200);
-
-    const stepped = stepZoom(INITIAL_ZOOM_STATE, 10, bounds, BOOK_MIN_ZOOM, BOOK_MAX_ZOOM);
-    expect(stepped.scale).toBe(4);
-  });
-
+describe('Bildunterschrift & angrenzende Spreads', () => {
   it('findet die zugehörige Bildunterschrift und angrenzende Spreads', () => {
     const imgBlock = SAMPLE_PAGE_40.blocks.find((b): b is ImageBlock => b.type === 'image');
     expect(imgBlock).toBeDefined();

@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { type CSSProperties, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { IconClose } from '../../components/Icons';
 import { pageCache } from '../../crypto/pageCache';
 import { UI_STRINGS } from '../../i18n';
 import { useNotesStore } from '../../notes/useNotesStore';
+import { isSwipePointerAllowed } from '../../reader/swipeLogic';
 import { useAppStore } from '../../store/useAppStore';
 import { getAvailablePages, resolveTargetPage } from '../../utils/pagination';
 import { useOverlayLock } from '../common/useOverlayLock';
@@ -26,11 +28,23 @@ export function TocPanel({ open, onClose }: TocPanelProps) {
 
   const [activeTab, setActiveTab] = useState<TocTab>('contents');
   const [tocEntries, setTocEntries] = useState<TocEntry[] | null>(null);
+  const [dragX, setDragX] = useState(0);
+  const swipeRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startTime: number;
+    axis: 'pending' | 'horizontal' | 'vertical';
+  } | null>(null);
 
   useOverlayLock(open);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setDragX(0);
+      swipeRef.current = null;
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -94,6 +108,57 @@ export function TocPanel({ open, onClose }: TocPanelProps) {
     return pageNum === 0 ? t.coverPage : `${t.pageLabel} ${pageNum}`;
   };
 
+  const handlePanelPointerDown = (e: ReactPointerEvent<HTMLElement>) => {
+    if (!isSwipePointerAllowed(e.pointerType)) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    swipeRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startTime: Date.now(),
+      axis: 'pending',
+    };
+  };
+
+  const handlePanelPointerMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const swipe = swipeRef.current;
+    if (!swipe || swipe.pointerId !== e.pointerId) return;
+    const dx = e.clientX - swipe.startX;
+    const dy = e.clientY - swipe.startY;
+    if (swipe.axis === 'pending') {
+      if (Math.hypot(dx, dy) < 10) return;
+      if (dx < 0 && Math.abs(dx) >= Math.abs(dy) * 1.25) {
+        swipe.axis = 'horizontal';
+      } else {
+        swipe.axis = 'vertical';
+        return;
+      }
+    }
+    if (swipe.axis === 'horizontal') {
+      setDragX(Math.min(0, dx));
+    }
+  };
+
+  const handlePanelPointerUpOrCancel = (e: ReactPointerEvent<HTMLElement>) => {
+    const swipe = swipeRef.current;
+    if (!swipe || swipe.pointerId !== e.pointerId) return;
+    swipeRef.current = null;
+    if (swipe.axis === 'horizontal' && e.type !== 'pointercancel') {
+      const dx = e.clientX - swipe.startX;
+      const dt = Math.max(1, Date.now() - swipe.startTime);
+      const velocity = dx / dt;
+      if (dx < -60 || velocity < -0.4) {
+        setDragX(0);
+        onClose();
+        return;
+      }
+    }
+    setDragX(0);
+  };
+
+  const panelStyle: CSSProperties | undefined =
+    dragX < 0 ? { transform: `translateX(${dragX}px)`, transition: 'none' } : undefined;
+
   return (
     <div
       className="toc-backdrop"
@@ -102,50 +167,62 @@ export function TocPanel({ open, onClose }: TocPanelProps) {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <aside className="toc-panel" role="dialog" aria-modal="true" aria-label={t.tocTitle}>
+      <aside
+        className="toc-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t.tocTitle}
+        style={panelStyle}
+        onPointerDown={handlePanelPointerDown}
+        onPointerMove={handlePanelPointerMove}
+        onPointerUp={handlePanelPointerUpOrCancel}
+        onPointerCancel={handlePanelPointerUpOrCancel}
+      >
         <div className="toc-header">
           <h2 className="toc-title">{t.tocTitle}</h2>
           <button
             type="button"
-            className="icon-btn toc-close-btn"
+            className="hig-icon-btn toc-close-btn"
             aria-label={t.closePanel}
             title={t.closePanel}
             onClick={onClose}
           >
-            ✕
+            <IconClose size={20} />
           </button>
         </div>
 
-        <div className="toc-tabs" role="tablist" aria-label={t.tocTitle}>
-          <button
-            type="button"
-            role="tab"
-            className="toc-tab"
-            aria-selected={activeTab === 'contents'}
-            onClick={() => setActiveTab('contents')}
-          >
-            {t.tabContents}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="toc-tab"
-            aria-selected={activeTab === 'bookmarks'}
-            onClick={() => setActiveTab('bookmarks')}
-          >
-            {t.tabBookmarks}
-            {bookmarks.length > 0 ? ` (${bookmarks.length})` : ''}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="toc-tab"
-            aria-selected={activeTab === 'notes'}
-            onClick={() => setActiveTab('notes')}
-          >
-            {t.tabNotes}
-            {notedPages.length > 0 ? ` (${notedPages.length})` : ''}
-          </button>
+        <div className="toc-segmented-wrap">
+          <div className="hig-segmented hig-segmented--full toc-tabs" role="tablist" aria-label={t.tocTitle}>
+            <button
+              type="button"
+              role="tab"
+              className="hig-segmented-btn toc-tab"
+              aria-selected={activeTab === 'contents'}
+              onClick={() => setActiveTab('contents')}
+            >
+              {t.tabContents}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="hig-segmented-btn toc-tab"
+              aria-selected={activeTab === 'bookmarks'}
+              onClick={() => setActiveTab('bookmarks')}
+            >
+              {t.tabBookmarks}
+              {bookmarks.length > 0 ? ` (${bookmarks.length})` : ''}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              className="hig-segmented-btn toc-tab"
+              aria-selected={activeTab === 'notes'}
+              onClick={() => setActiveTab('notes')}
+            >
+              {t.tabNotes}
+              {notedPages.length > 0 ? ` (${notedPages.length})` : ''}
+            </button>
+          </div>
         </div>
 
         <div className="toc-body" role="tabpanel">
@@ -213,12 +290,12 @@ export function TocPanel({ open, onClose }: TocPanelProps) {
                         </button>
                         <button
                           type="button"
-                          className="icon-btn toc-remove-btn"
+                          className="hig-icon-btn toc-remove-btn"
                           aria-label={t.removeBookmark}
                           title={t.removeBookmark}
                           onClick={() => toggleBookmark(bm.page)}
                         >
-                          ✕
+                          <IconClose size={18} />
                         </button>
                       </li>
                     );

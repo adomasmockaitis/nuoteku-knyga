@@ -1,11 +1,15 @@
-export const SWIPE_LOCK_DISTANCE = 12;
+export const TAP_MAX_DISTANCE = 10;
+export const TAP_MAX_DURATION_MS = 350;
+export const SWIPE_LOCK_DISTANCE = 10;
 export const SWIPE_AXIS_RATIO = 1.25;
 export const SWIPE_COMMIT_PROGRESS = 0.3;
-export const SWIPE_COMMIT_VELOCITY = 0.45;
-export const EDGE_TAP_RATIO = 0.12;
+export const SWIPE_COMMIT_VELOCITY = 0.4;
+export const EDGE_TAP_RATIO = 0.18;
 
 export type SwipeDirection = 'next' | 'prev';
 export type SwipeAxis = 'pending' | 'horizontal' | 'vertical';
+export type TapZone = 'prev' | 'next' | 'center';
+export type TapAction = 'prev' | 'next' | 'toggle-chrome' | 'ignore';
 
 export interface VelocitySample {
   x: number;
@@ -45,11 +49,16 @@ export function shouldCommitSwipe({
   progress,
   velocityPxPerMs,
   direction,
+  cancelled = false,
 }: {
   progress: number;
   velocityPxPerMs: number;
   direction: SwipeDirection;
+  cancelled?: boolean;
 }): boolean {
+  if (cancelled) {
+    return false;
+  }
   const directedVelocity = direction === 'next' ? -velocityPxPerMs : velocityPxPerMs;
   if (directedVelocity < -0.5) {
     return false;
@@ -78,11 +87,47 @@ export function computeVelocity(samples: VelocitySample[]): number {
   return (newest.x - oldest.x) / dt;
 }
 
+export function isTapGesture(dx: number, dy: number, durationMs: number): boolean {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy) || !Number.isFinite(durationMs)) {
+    return false;
+  }
+  return Math.hypot(dx, dy) < TAP_MAX_DISTANCE && durationMs >= 0 && durationMs < TAP_MAX_DURATION_MS;
+}
+
+export function resolveTapZone(relX: number): TapZone {
+  if (!Number.isFinite(relX)) return 'center';
+  const eps = 1e-9;
+  if (relX <= EDGE_TAP_RATIO + eps) return 'prev';
+  if (relX >= 1 - EDGE_TAP_RATIO - eps) return 'next';
+  return 'center';
+}
+
 export function resolveEdgeTapDirection(relX: number): SwipeDirection | null {
-  if (!Number.isFinite(relX)) return null;
-  if (relX <= EDGE_TAP_RATIO) return 'prev';
-  if (relX >= 1 - EDGE_TAP_RATIO) return 'next';
-  return null;
+  const zone = resolveTapZone(relX);
+  return zone === 'center' ? null : zone;
+}
+
+export function evaluateTap({
+  dx,
+  dy,
+  durationMs,
+  relX,
+  isInteractiveTarget,
+}: {
+  dx: number;
+  dy: number;
+  durationMs: number;
+  relX: number;
+  isInteractiveTarget: boolean;
+}): TapAction {
+  if (!isTapGesture(dx, dy, durationMs)) {
+    return 'ignore';
+  }
+  if (isInteractiveTarget) {
+    return 'ignore';
+  }
+  const zone = resolveTapZone(relX);
+  return zone === 'center' ? 'toggle-chrome' : zone;
 }
 
 export function easeInOutCubic(t: number): number {

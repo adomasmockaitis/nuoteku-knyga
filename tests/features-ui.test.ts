@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { TopBar } from '../src/components/TopBar';
 import { resetOverlayLockForTests } from '../src/features/common/useOverlayLock';
 import { TocPanel } from '../src/features/toc/TocPanel';
 import { NotesToolbar } from '../src/notes/NotesToolbar';
@@ -14,7 +15,12 @@ describe('Features UI (jsdom)', () => {
   beforeEach(() => {
     resetOverlayLockForTests();
     useNotesStore.getState().resetForTests();
-    useUiStore.setState({ drawingMode: false, overlayActive: false });
+    useUiStore.setState({
+      drawingMode: false,
+      overlayActive: false,
+      chromeVisible: true,
+      chromeLocked: false,
+    });
     useAppStore.setState({
       initialized: true,
       lang: 'de',
@@ -34,7 +40,7 @@ describe('Features UI (jsdom)', () => {
     resetOverlayLockForTests();
   });
 
-  it('NotesToolbar reagiert auf Zeichenmodus, Sprache DE/LT und Seite-leeren-Rückfrage', () => {
+  it('NotesToolbar zeigt schwebende Werkzeuge, öffnet Mehr-Menü & Alert zum Seite-Leeren (DE/LT)', () => {
     const { rerender } = render(React.createElement(NotesToolbar));
     expect(screen.queryByRole('toolbar')).toBeNull();
 
@@ -57,7 +63,11 @@ describe('Features UI (jsdom)', () => {
     expect(screen.getByRole('button', { name: 'Textmarker' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Radierer' })).toBeDefined();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Seite leeren' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mehr' }));
+    expect(screen.getByText('Mit Finger/Maus zeichnen')).toBeDefined();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Seite leeren' }));
+
+    expect(screen.getByRole('alertdialog')).toBeDefined();
     expect(screen.getByText('Alle Notizen auf Seite 40 löschen?')).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: 'Löschen' }));
     expect(useNotesStore.getState().strokesByPage[40]).toBeUndefined();
@@ -66,6 +76,53 @@ describe('Features UI (jsdom)', () => {
     rerender(React.createElement(NotesToolbar));
     expect(screen.getByRole('button', { name: 'Rašiklis' })).toBeDefined();
     expect(screen.getByRole('button', { name: 'Žymeklis' })).toBeDefined();
+  });
+
+  it('TopBar zeigt Apple-HIG-Steuerung, Popovers (Gehe zu Seite, Darstellung, Mehr) und Markup-Aktionen', () => {
+    let tocOpened = false;
+    let printOpened = false;
+    const { rerender } = render(
+      React.createElement(TopBar, {
+        onOpenToc: () => {
+          tocOpened = true;
+        },
+        onOpenPrint: () => {
+          printOpened = true;
+        },
+      })
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Inhalt' }));
+    expect(tocOpened).toBe(true);
+
+    // Gehe zu Seite Popover
+    fireEvent.click(screen.getByRole('button', { name: 'Gehe zu Seite' }));
+    expect(useUiStore.getState().chromeLocked).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Seite 42' }));
+    expect(useAppStore.getState().currentPage).toBe(42);
+    expect(useUiStore.getState().chromeLocked).toBe(false);
+
+    // Darstellung (Aa) Popover: Theme & Layout
+    fireEvent.click(screen.getByRole('button', { name: 'Darstellung' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sepia' }));
+    expect(useAppStore.getState().theme).toBe('sepia');
+    fireEvent.click(screen.getByRole('button', { name: 'Doppel' }));
+    expect(useAppStore.getState().layoutMode).toBe('double');
+
+    // Mehr-Menü -> Drucken
+    fireEvent.click(screen.getByRole('button', { name: 'Mehr' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Drucken / PDF' }));
+    expect(printOpened).toBe(true);
+
+    // Zeichenmodus aktivieren -> zeigt Rückgängig, Wiederholen, Fertig
+    fireEvent.click(screen.getByRole('button', { name: 'S-Pen-Notizen' }));
+    expect(useUiStore.getState().drawingMode).toBe(true);
+    rerender(React.createElement(TopBar, { onOpenToc: () => {} }));
+    expect(screen.getByRole('button', { name: 'Rückgängig' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Wiederholen' })).toBeDefined();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Zeichenmodus beenden' }));
+    expect(useUiStore.getState().drawingMode).toBe(false);
   });
 
   it('TocPanel setzt overlayActive, zeigt Inhalt/Lesezeichen/Notizen und springt zur Seite', () => {

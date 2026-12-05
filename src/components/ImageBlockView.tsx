@@ -1,10 +1,12 @@
 import {
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   useLayoutEffect,
   useRef,
 } from 'react';
 import { READER_STRINGS } from '../reader/readerStrings';
+import { isSwipePointerAllowed, isTapGesture } from '../reader/swipeLogic';
 import type { DrawingLabel, ImageBlock, Language } from '../types/book';
 
 export interface ImageLabelOverlayProps {
@@ -86,6 +88,9 @@ export function ImageBlockView({
   interactive = true,
   onOpenLightbox,
 }: ImageBlockViewProps) {
+  const tapStartRef = useRef<{ pointerId: number; x: number; y: number; time: number } | null>(null);
+  const suppressClickUntilRef = useRef(0);
+
   if (!src) return null;
 
   const darkMode = block.darkMode ?? 'keep';
@@ -100,6 +105,38 @@ export function ImageBlockView({
     height: `${block.bbox.h * 100}%`,
   };
 
+  const handlePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!canZoom) return;
+    if (!isSwipePointerAllowed(e.pointerType)) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    tapStartRef.current = {
+      pointerId: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      time: Date.now(),
+    };
+  };
+
+  const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const start = tapStartRef.current;
+    if (!start || start.pointerId !== e.pointerId) return;
+    tapStartRef.current = null;
+    if (!canZoom) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    const dt = Date.now() - start.time;
+    if (isTapGesture(dx, dy, dt)) {
+      suppressClickUntilRef.current = Date.now() + 200;
+      onOpenLightbox(block, src);
+    }
+  };
+
+  const handlePointerCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (tapStartRef.current?.pointerId === e.pointerId) {
+      tapStartRef.current = null;
+    }
+  };
+
   return (
     <div
       className={
@@ -112,10 +149,14 @@ export function ImageBlockView({
       role={canZoom ? 'button' : undefined}
       tabIndex={canZoom ? 0 : undefined}
       aria-label={canZoom ? (block.alt?.[lang] || READER_STRINGS[lang].openImage) : undefined}
+      onPointerDown={canZoom ? handlePointerDown : undefined}
+      onPointerUp={canZoom ? handlePointerUp : undefined}
+      onPointerCancel={canZoom ? handlePointerCancel : undefined}
       onClick={
         canZoom
           ? (e) => {
               e.stopPropagation();
+              if (Date.now() < suppressClickUntilRef.current) return;
               onOpenLightbox(block, src);
             }
           : undefined

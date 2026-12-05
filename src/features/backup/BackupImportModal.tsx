@@ -63,35 +63,45 @@ export function BackupImportModal({
       }}
     >
       <div
-        className="feature-modal"
+        className="feature-modal hig-sheet"
         role="dialog"
         aria-modal="true"
         aria-label={t.backupPreviewTitle}
       >
-        <div className="feature-modal-header">
-          <h2 className="feature-modal-title">{t.backupPreviewTitle}</h2>
+        <div className="hig-sheet-header">
           <button
             type="button"
-            className="icon-btn"
-            aria-label={t.closePanel}
+            className="hig-text-btn"
             disabled={applying}
             onClick={onClose}
           >
-            ✕
+            {t.cancel}
           </button>
+          <h2 className="hig-sheet-title">{t.backupPreviewTitle}</h2>
+          {validationResult.ok ? (
+            <button
+              type="button"
+              className="hig-text-btn hig-text-btn--bold"
+              disabled={applying}
+              onClick={() => void handleApply('merge')}
+            >
+              {t.backupMerge}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="hig-text-btn hig-text-btn--bold"
+              onClick={onClose}
+            >
+              {t.closePanel}
+            </button>
+          )}
         </div>
 
         {!validationResult.ok ? (
-          <>
-            <div className="error-box" role="alert">
-              {t.backupErrors[validationResult.errorCode]}
-            </div>
-            <div className="feature-modal-actions">
-              <button type="button" className="ghost-btn" onClick={onClose}>
-                {t.closePanel}
-              </button>
-            </div>
-          </>
+          <div className="error-box" role="alert">
+            {t.backupErrors[validationResult.errorCode]}
+          </div>
         ) : (
           <>
             <dl className="backup-summary-grid">
@@ -105,32 +115,14 @@ export function BackupImportModal({
               <dd>{validationResult.summary.bookmarksCount}</dd>
             </dl>
 
-            <div className="feature-modal-actions">
-              <button
-                type="button"
-                className="ghost-btn"
-                disabled={applying}
-                onClick={onClose}
-              >
-                {t.cancel}
-              </button>
-              <button
-                type="button"
-                className="ghost-btn"
-                disabled={applying}
-                onClick={() => void handleApply('replace')}
-              >
-                {t.backupReplace}
-              </button>
-              <button
-                type="button"
-                className="primary-btn"
-                disabled={applying}
-                onClick={() => void handleApply('merge')}
-              >
-                {t.backupMerge}
-              </button>
-            </div>
+            <button
+              type="button"
+              className="ghost-btn hig-sheet-secondary-btn"
+              disabled={applying}
+              onClick={() => void handleApply('replace')}
+            >
+              {t.backupReplace}
+            </button>
           </>
         )}
       </div>

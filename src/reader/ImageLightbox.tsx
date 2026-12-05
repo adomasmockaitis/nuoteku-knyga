@@ -8,22 +8,151 @@ import {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { IconClose } from '../components/Icons';
 import { ImageLabelOverlay } from '../components/ImageBlockView';
-import type { ImageBlock, Language } from '../types/book';
+import type { BookPage, ImageBlock, Language, TextBlock } from '../types/book';
 import { useUiStore } from '../ui/uiStore';
 import { READER_STRINGS } from './readerStrings';
-import {
-  clampPan,
-  INITIAL_ZOOM_STATE,
-  LIGHTBOX_DOUBLE_TAP_ZOOM,
-  LIGHTBOX_MAX_ZOOM,
-  LIGHTBOX_MIN_ZOOM,
-  stepZoom,
-  zoomAtPoint,
-  zoomCenteredOnPoint,
-  type ZoomBounds,
-  type ZoomState,
-} from './zoomLogic';
+
+export const LIGHTBOX_MIN_ZOOM = 1;
+export const LIGHTBOX_MAX_ZOOM = 6;
+export const LIGHTBOX_DOUBLE_TAP_ZOOM = 2.5;
+
+export interface ZoomState {
+  scale: number;
+  tx: number;
+  ty: number;
+}
+
+export interface ZoomBounds {
+  contentWidth: number;
+  contentHeight: number;
+  viewportWidth: number;
+  viewportHeight: number;
+}
+
+export const INITIAL_ZOOM_STATE: ZoomState = {
+  scale: 1,
+  tx: 0,
+  ty: 0,
+};
+
+function clampZoom(scale: number, min = LIGHTBOX_MIN_ZOOM, max = LIGHTBOX_MAX_ZOOM): number {
+  if (!Number.isFinite(scale)) return min;
+  return Math.min(max, Math.max(min, scale));
+}
+
+function clampPan(
+  tx: number,
+  ty: number,
+  scale: number,
+  bounds: ZoomBounds
+): { tx: number; ty: number } {
+  if (!Number.isFinite(scale) || scale <= 1.001) {
+    return { tx: 0, ty: 0 };
+  }
+  const maxTx = Math.max(0, (bounds.contentWidth * scale - bounds.viewportWidth) / 2);
+  const maxTy = Math.max(0, (bounds.contentHeight * scale - bounds.viewportHeight) / 2);
+  const safeTx = Number.isFinite(tx) ? Math.min(maxTx, Math.max(-maxTx, tx)) : 0;
+  const safeTy = Number.isFinite(ty) ? Math.min(maxTy, Math.max(-maxTy, ty)) : 0;
+  return { tx: safeTx, ty: safeTy };
+}
+
+function zoomAtPoint(
+  current: ZoomState,
+  nextScale: number,
+  focalX: number,
+  focalY: number,
+  bounds: ZoomBounds
+): ZoomState {
+  const scale = clampZoom(nextScale);
+  if (scale <= 1.001) {
+    return INITIAL_ZOOM_STATE;
+  }
+  const ratio = scale / Math.max(0.01, current.scale);
+  const rawTx = focalX - (focalX - current.tx) * ratio;
+  const rawTy = focalY - (focalY - current.ty) * ratio;
+  const pan = clampPan(rawTx, rawTy, scale, bounds);
+  return { scale, tx: pan.tx, ty: pan.ty };
+}
+
+function zoomCenteredOnPoint(
+  current: ZoomState,
+  nextScale: number,
+  tapX: number,
+  tapY: number,
+  bounds: ZoomBounds
+): ZoomState {
+  const scale = clampZoom(nextScale);
+  if (scale <= 1.001) {
+    return INITIAL_ZOOM_STATE;
+  }
+  const cx = (tapX - current.tx) / Math.max(0.01, current.scale);
+  const cy = (tapY - current.ty) / Math.max(0.01, current.scale);
+  const pan = clampPan(-cx * scale, -cy * scale, scale, bounds);
+  return { scale, tx: pan.tx, ty: pan.ty };
+}
+
+function stepZoom(current: ZoomState, delta: number, bounds: ZoomBounds): ZoomState {
+  return zoomAtPoint(current, current.scale + delta, 0, 0, bounds);
+}
+
+function joinCaptionSentences(block: TextBlock, lang: Language): string {
+  return block.paragraphs
+    .flatMap((p) => p.sentences.map((s) => s[lang].trim()))
+    .filter(Boolean)
+    .join(' ');
+}
+
+export function findCaptionForImage(
+  pageData: BookPage,
+  imageBlock: ImageBlock,
+  lang: Language
+): string | null {
+  const captions = pageData.blocks.filter(
+    (b): b is TextBlock => b.type === 'text' && b.role === 'caption'
+  );
+  if (captions.length === 0) {
+    return imageBlock.alt?.[lang] ?? null;
+  }
+
+  const imgLeft = imageBlock.bbox.x;
+  const imgRight = imageBlock.bbox.x + imageBlock.bbox.w;
+  const imgBottom = imageBlock.bbox.y + imageBlock.bbox.h;
+
+  const belowClose = captions
+    .map((cap) => {
+      const capLeft = cap.bbox.x;
+      const capRight = cap.bbox.x + cap.bbox.w;
+      const overlapX = Math.min(imgRight, capRight) - Math.max(imgLeft, capLeft);
+      const dy = cap.bbox.y - imgBottom;
+      return { cap, overlapX, dy };
+    })
+    .filter((entry) => entry.overlapX > 0.05 && entry.dy >= -0.02 && entry.dy <= 0.18)
+    .sort((a, b) => a.dy - b.dy);
+
+  if (belowClose.length > 0) {
+    const text = joinCaptionSentences(belowClose[0].cap, lang);
+    if (text) return text;
+  }
+
+  const imgCenterX = imageBlock.bbox.x + imageBlock.bbox.w / 2;
+  const imgCenterY = imageBlock.bbox.y + imageBlock.bbox.h / 2;
+  const nearest = [...captions].sort((a, b) => {
+    const da = Math.hypot(
+      a.bbox.x + a.bbox.w / 2 - imgCenterX,
+      a.bbox.y + a.bbox.h / 2 - imgCenterY
+    );
+    const db = Math.hypot(
+      b.bbox.x + b.bbox.w / 2 - imgCenterX,
+      b.bbox.y + b.bbox.h / 2 - imgCenterY
+    );
+    return da - db;
+  })[0];
+
+  const nearestText = nearest ? joinCaptionSentences(nearest, lang) : '';
+  return nearestText || imageBlock.alt?.[lang] || null;
+}
 
 export interface ImageLightboxProps {
   block: ImageBlock;
@@ -48,9 +177,7 @@ export function ImageLightbox({
   const mediaBoxRef = useRef<HTMLDivElement>(null);
 
   const initialAspect =
-    block.bbox.h > 0
-      ? (block.bbox.w * (pageAspect || 0.708)) / block.bbox.h
-      : 1;
+    block.bbox.h > 0 ? (block.bbox.w * (pageAspect || 0.708)) / block.bbox.h : 1;
 
   const [mediaAspect, setMediaAspect] = useState(initialAspect);
   const [stageSize, setStageSize] = useState({ width: 800, height: 600 });
@@ -93,7 +220,6 @@ export function ImageLightbox({
   const showOverlays =
     lang === 'lt' && translateLabels && Array.isArray(block.labels) && block.labels.length > 0;
 
-  // Inform global UI store while Lightbox is open
   useEffect(() => {
     useUiStore.getState().setOverlayActive(true);
     return () => {
@@ -101,7 +227,6 @@ export function ImageLightbox({
     };
   }, []);
 
-  // Keyboard Escape handler
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -114,7 +239,6 @@ export function ImageLightbox({
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [onClose]);
 
-  // Measure stage to size media box tightly to natural aspect ratio
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
@@ -175,7 +299,6 @@ export function ImageLightbox({
     };
   }, []);
 
-  // Non-passive wheel zoom (plain wheel or Ctrl+wheel inside lightbox)
   useEffect(() => {
     const el = stageRef.current;
     if (!el) return;
@@ -185,15 +308,7 @@ export function ImageLightbox({
       const factor = Math.exp(-e.deltaY * 0.003);
       const cur = zoomRef.current;
       const focal = toStageCoords(e.clientX, e.clientY);
-      const next = zoomAtPoint(
-        cur,
-        cur.scale * factor,
-        focal.x,
-        focal.y,
-        getBounds(),
-        LIGHTBOX_MIN_ZOOM,
-        LIGHTBOX_MAX_ZOOM
-      );
+      const next = zoomAtPoint(cur, cur.scale * factor, focal.x, focal.y, getBounds());
       setGesturing(true);
       setZoom(next);
       if (wheelTimerRef.current !== null) {
@@ -283,9 +398,7 @@ export function ImageLightbox({
         targetScale,
         pinchRef.current.startMidX,
         pinchRef.current.startMidY,
-        getBounds(),
-        LIGHTBOX_MIN_ZOOM,
-        LIGHTBOX_MAX_ZOOM
+        getBounds()
       );
       const panned = clampPan(
         anchored.tx + (mid.x - pinchRef.current.startMidX),
@@ -327,6 +440,21 @@ export function ImageLightbox({
         setDismissOffset(Math.max(0, dy));
       }
     }
+  };
+
+  const handlePointerCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
+    if (panRef.current?.pointerId === e.pointerId) {
+      panRef.current = null;
+    }
+    if (dismissDragRef.current?.pointerId === e.pointerId) {
+      dismissDragRef.current = null;
+    }
+    setDismissOffset(0);
+    setGesturing(false);
   };
 
   const handlePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -373,7 +501,6 @@ export function ImageLightbox({
         return;
       }
 
-      // Double-tap zoom when tapping inside the media box
       const target = e.target as HTMLElement | null;
       if (!drag.moved && target?.closest('.lightbox-media-box')) {
         const now = Date.now();
@@ -388,15 +515,7 @@ export function ImageLightbox({
           setZoom((cur) =>
             cur.scale > 1.15
               ? INITIAL_ZOOM_STATE
-              : zoomCenteredOnPoint(
-                  cur,
-                  LIGHTBOX_DOUBLE_TAP_ZOOM,
-                  pt.x,
-                  pt.y,
-                  getBounds(),
-                  LIGHTBOX_MIN_ZOOM,
-                  LIGHTBOX_MAX_ZOOM
-                )
+              : zoomCenteredOnPoint(cur, LIGHTBOX_DOUBLE_TAP_ZOOM, pt.x, pt.y, getBounds())
           );
           return;
         }
@@ -434,12 +553,9 @@ export function ImageLightbox({
             type="button"
             className="lightbox-btn"
             aria-label={s.zoomOut}
+            title={s.zoomOut}
             disabled={zoom.scale <= LIGHTBOX_MIN_ZOOM + 0.01}
-            onClick={() =>
-              setZoom((cur) =>
-                stepZoom(cur, -0.5, getBounds(), LIGHTBOX_MIN_ZOOM, LIGHTBOX_MAX_ZOOM)
-              )
-            }
+            onClick={() => setZoom((cur) => stepZoom(cur, -0.5, getBounds()))}
           >
             −
           </button>
@@ -454,12 +570,9 @@ export function ImageLightbox({
             type="button"
             className="lightbox-btn"
             aria-label={s.zoomIn}
+            title={s.zoomIn}
             disabled={zoom.scale >= LIGHTBOX_MAX_ZOOM - 0.01}
-            onClick={() =>
-              setZoom((cur) =>
-                stepZoom(cur, 0.5, getBounds(), LIGHTBOX_MIN_ZOOM, LIGHTBOX_MAX_ZOOM)
-              )
-            }
+            onClick={() => setZoom((cur) => stepZoom(cur, 0.5, getBounds()))}
           >
             +
           </button>
@@ -468,9 +581,10 @@ export function ImageLightbox({
           type="button"
           className="lightbox-btn lightbox-close-btn"
           aria-label={s.closeLightbox}
+          title={s.closeLightbox}
           onClick={onClose}
         >
-          ✕
+          <IconClose size={20} />
         </button>
       </div>
 
@@ -484,7 +598,7 @@ export function ImageLightbox({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
         onClick={handleStageClick}
       >
         <div
@@ -524,9 +638,7 @@ export function ImageLightbox({
         </div>
       </div>
 
-      {caption && (
-        <div className="image-lightbox-caption">{caption}</div>
-      )}
+      {caption && <div className="image-lightbox-caption">{caption}</div>}
     </div>
   );
 

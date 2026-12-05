@@ -247,17 +247,30 @@ export function PrintModal({ open, currentPage, onClose }: PrintModalProps) {
           if (e.target === e.currentTarget && !preparing) onClose();
         }}
       >
-        <div className="feature-modal" role="dialog" aria-modal="true" aria-label={t.printTitle}>
-          <div className="feature-modal-header">
-            <h2 className="feature-modal-title">{t.printTitle}</h2>
+        <div className="feature-modal hig-sheet" role="dialog" aria-modal="true" aria-label={t.printTitle}>
+          <div className="hig-sheet-header">
             <button
               type="button"
-              className="icon-btn"
-              aria-label={t.closePanel}
-              disabled={preparing}
-              onClick={onClose}
+              className="hig-text-btn"
+              onClick={() => {
+                if (preparing) {
+                  cancelledRef.current = true;
+                  cleanupPrintArtifacts();
+                } else {
+                  onClose();
+                }
+              }}
             >
-              ✕
+              {t.cancel}
+            </button>
+            <h2 className="hig-sheet-title">{t.printTitle}</h2>
+            <button
+              type="button"
+              className="hig-text-btn hig-text-btn--bold"
+              disabled={preparing}
+              onClick={() => void handleStartPrint()}
+            >
+              {t.printStart}
             </button>
           </div>
 
@@ -324,22 +337,25 @@ export function PrintModal({ open, currentPage, onClose }: PrintModalProps) {
               )}
             </div>
 
-            <label className="settings-toggle">
-              <input
-                type="checkbox"
-                checked={includeNotes}
-                disabled={preparing}
-                onChange={(e) => setIncludeNotes(e.target.checked)}
-              />
+            <label className="hig-switch-row">
               <span>{t.printIncludeNotes}</span>
+              <span className="hig-switch">
+                <input
+                  type="checkbox"
+                  checked={includeNotes}
+                  disabled={preparing}
+                  onChange={(e) => setIncludeNotes(e.target.checked)}
+                />
+                <span className="hig-switch-track" aria-hidden="true" />
+              </span>
             </label>
 
             <div className="settings-section">
               <span className="settings-label">{t.printLanguage}</span>
-              <div className="segmented" role="group" aria-label={t.printLanguage}>
+              <div className="hig-segmented" role="group" aria-label={t.printLanguage}>
                 <button
                   type="button"
-                  className="segmented-btn"
+                  className="hig-segmented-btn"
                   aria-pressed={printLang === 'de'}
                   disabled={preparing}
                   onClick={() => setPrintLang('de')}
@@ -348,7 +364,7 @@ export function PrintModal({ open, currentPage, onClose }: PrintModalProps) {
                 </button>
                 <button
                   type="button"
-                  className="segmented-btn"
+                  className="hig-segmented-btn"
                   aria-pressed={printLang === 'lt'}
                   disabled={preparing}
                   onClick={() => setPrintLang('lt')}
@@ -370,31 +386,6 @@ export function PrintModal({ open, currentPage, onClose }: PrintModalProps) {
                 <span>{t.printPreparing(progress.done, progress.total)}</span>
               </div>
             )}
-
-            <div className="feature-modal-actions">
-              <button
-                type="button"
-                className="ghost-btn"
-                onClick={() => {
-                  if (preparing) {
-                    cancelledRef.current = true;
-                    cleanupPrintArtifacts();
-                  } else {
-                    onClose();
-                  }
-                }}
-              >
-                {t.cancel}
-              </button>
-              <button
-                type="button"
-                className="primary-btn"
-                disabled={preparing}
-                onClick={() => void handleStartPrint()}
-              >
-                {t.printStart}
-              </button>
-            </div>
           </div>
         </div>
       </div>

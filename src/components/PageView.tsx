@@ -10,13 +10,14 @@ import {
 } from 'react';
 import { type CachedPageData, pageCache } from '../crypto/pageCache';
 import { UI_STRINGS } from '../i18n';
-import { ImageLightbox } from '../reader/ImageLightbox';
+import { findCaptionForImage, ImageLightbox } from '../reader/ImageLightbox';
 import { PageTurnStage, type PageTurnStageHandle } from '../reader/PageTurnStage';
 import {
   classifySwipeAxis,
   computeSwipeProgress,
   computeVelocity,
   easeInOutCubic,
+  evaluateTap,
   isSwipePointerAllowed,
   resolveEdgeTapDirection,
   shouldCommitSwipe,
@@ -24,21 +25,6 @@ import {
   type SwipeDirection,
   type VelocitySample,
 } from '../reader/swipeLogic';
-import { ZoomControls } from '../reader/ZoomControls';
-import {
-  BOOK_DOUBLE_TAP_ZOOM,
-  BOOK_MAX_ZOOM,
-  BOOK_MIN_ZOOM,
-  BOOK_ZOOM_STEP,
-  clampPan,
-  findCaptionForImage,
-  INITIAL_ZOOM_STATE,
-  stepZoom,
-  zoomAtPoint,
-  zoomCenteredOnPoint,
-  type ZoomBounds,
-  type ZoomState,
-} from '../reader/zoomLogic';
 import { useAppStore } from '../store/useAppStore';
 import '../styles/reader.css';
 import type { BookPage, ImageBlock, Sentence, Term } from '../types/book';
@@ -52,10 +38,13 @@ import {
   type Spread,
 } from '../utils/pagination';
 import { BookPageRenderer } from './BookPageRenderer';
+import { IconChevronLeft, IconChevronRight } from './Icons';
 import { type ActiveBubble, TermBubble } from './TermBubble';
 
 const TURN_DURATION_MS = 600;
 const REDUCED_MOTION_DURATION_MS = 200;
+const INTERACTIVE_TAP_SELECTOR =
+  '.book-term, .term, .page-image-block, .term-bubble, .stage-nav-btn, button, a, input, [role="button"]';
 
 function useIsLandscape(): boolean {
   const [landscape, setLandscape] = useState(() =>
@@ -117,6 +106,23 @@ interface LightboxState {
   caption: string | null;
 }
 
+interface GestureState {
+  pointerId: number;
+  pointerType: string;
+  startX: number;
+  startY: number;
+  startTime: number;
+  axis: SwipeAxis;
+  direction: SwipeDirection | null;
+  interactiveStarted: boolean;
+  captured: boolean;
+  progress: number;
+  dragY: number;
+  samples: VelocitySample[];
+  isInteractiveTarget: boolean;
+  wasBubbleOpen: boolean;
+}
+
 export function PageView() {
   const cryptoKey = useAppStore((s) => s.cryptoKey);
   const manifest = useAppStore((s) => s.manifest);
@@ -148,9 +154,6 @@ export function PageView() {
   const [error, setError] = useState<string | null>(null);
   const [activeBubble, setActiveBubble] = useState<ActiveBubble | null>(null);
   const [turnSession, setTurnSession] = useState<TurnSession | null>(null);
-  const [zoom, setZoom] = useState<ZoomState>(INITIAL_ZOOM_STATE);
-  const [isZoomGesturing, setIsZoomGesturing] = useState(false);
-  const [smoothZoom, setSmoothZoom] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
 
   const stageRef = useRef<HTMLElement>(null);
@@ -161,49 +164,19 @@ export function PageView() {
   displayedPageRef.current = displayedPage;
   const pagesDataRef = useRef(pagesData);
   pagesDataRef.current = pagesData;
-  const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
   const turnSessionRef = useRef(turnSession);
   turnSessionRef.current = turnSession;
+  const activeBubbleRef = useRef(activeBubble);
+  activeBubbleRef.current = activeBubble;
 
   const animCounterRef = useRef(0);
   const animRafRef = useRef<number | null>(null);
   const commitSyncTargetRef = useRef<number | null>(null);
-
-  const touchPointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const pinchRef = useRef<{
-    startDist: number;
-    startScale: number;
-    startMidX: number;
-    startMidY: number;
-    startZoom: ZoomState;
-  } | null>(null);
-  const panRef = useRef<{
-    pointerId: number;
-    startX: number;
-    startY: number;
-    startTx: number;
-    startTy: number;
-    moved: boolean;
-  } | null>(null);
-  const swipeRef = useRef<{
-    pointerId: number;
-    pointerType: string;
-    startX: number;
-    startY: number;
-    axis: SwipeAxis;
-    direction: SwipeDirection | null;
-    interactiveStarted: boolean;
-    progress: number;
-    dragY: number;
-    samples: VelocitySample[];
-  } | null>(null);
-  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const gestureRef = useRef<GestureState | null>(null);
   const suppressClickRef = useRef(false);
+  const suppressClickTimerRef = useRef<number | null>(null);
   const hoverOpenTimerRef = useRef<number | null>(null);
   const hoverCloseTimerRef = useRef<number | null>(null);
-  const wheelEndTimerRef = useRef<number | null>(null);
-  const smoothZoomTimerRef = useRef<number | null>(null);
 
   const t = UI_STRINGS[lang];
 
@@ -215,6 +188,16 @@ export function PageView() {
   const activeSpread = useMemo(
     () => getSpreadForPage(activePage, availablePages, isDouble),
     [activePage, availablePages, isDouble]
+  );
+
+  const prevPage = useMemo(
+    () => getAdjacentPage(availablePages, activePage, isDouble, 'prev'),
+    [availablePages, activePage, isDouble]
+  );
+
+  const nextPage = useMemo(
+    () => getAdjacentPage(availablePages, activePage, isDouble, 'next'),
+    [availablePages, activePage, isDouble]
   );
 
   const cancelTurnAnimation = useCallback(() => {
@@ -235,67 +218,48 @@ export function PageView() {
     }
   }, []);
 
+  const suppressClicksBriefly = useCallback((durationMs = 80) => {
+    suppressClickRef.current = true;
+    if (suppressClickTimerRef.current !== null) {
+      window.clearTimeout(suppressClickTimerRef.current);
+    }
+    suppressClickTimerRef.current = window.setTimeout(() => {
+      suppressClickRef.current = false;
+      suppressClickTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
+  const hideChromeIfUnlocked = useCallback(() => {
+    const ui = useUiStore.getState();
+    if (!ui.chromeLocked && !ui.drawingMode) {
+      ui.setChromeVisible(false);
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
       cancelTurnAnimation();
       clearHoverTimers();
-      if (wheelEndTimerRef.current !== null) window.clearTimeout(wheelEndTimerRef.current);
-      if (smoothZoomTimerRef.current !== null) window.clearTimeout(smoothZoomTimerRef.current);
+      if (suppressClickTimerRef.current !== null) {
+        window.clearTimeout(suppressClickTimerRef.current);
+      }
     };
   }, [cancelTurnAnimation, clearHoverTimers]);
 
-  // Auto-dismiss gap notice
   useEffect(() => {
     if (!pageNotice) return;
     const timer = window.setTimeout(() => setPageNotice(null), 3500);
     return () => window.clearTimeout(timer);
   }, [pageNotice, setPageNotice]);
 
-  // Close bubble when entering drawingMode or opening an overlay
   useEffect(() => {
     if (drawingMode || overlayActive) {
       setActiveBubble(null);
       clearHoverTimers();
+      gestureRef.current = null;
     }
   }, [clearHoverTimers, drawingMode, overlayActive]);
 
-  // Helper to get stage & book dimensions for zoom/pan clamping
-  const getBookBounds = useCallback((): ZoomBounds => {
-    const stageEl = stageRef.current;
-    const spreadEl = spreadWrapRef.current;
-    const viewportWidth = stageEl?.clientWidth || window.innerWidth || 800;
-    const viewportHeight = stageEl?.clientHeight || window.innerHeight || 600;
-    const contentWidth = spreadEl?.clientWidth || viewportWidth;
-    const contentHeight = spreadEl?.clientHeight || viewportHeight;
-    return { contentWidth, contentHeight, viewportWidth, viewportHeight };
-  }, []);
-
-  const toStageCoords = useCallback((clientX: number, clientY: number) => {
-    const stageEl = stageRef.current;
-    if (!stageEl) return { x: 0, y: 0 };
-    const rect = stageEl.getBoundingClientRect();
-    const cx = rect.width > 0 ? rect.left + rect.width / 2 : window.innerWidth / 2;
-    const cy = rect.height > 0 ? rect.top + rect.height / 2 : window.innerHeight / 2;
-    return { x: clientX - cx, y: clientY - cy };
-  }, []);
-
-  const triggerSmoothZoom = useCallback(() => {
-    setSmoothZoom(true);
-    if (smoothZoomTimerRef.current !== null) {
-      window.clearTimeout(smoothZoomTimerRef.current);
-    }
-    smoothZoomTimerRef.current = window.setTimeout(() => {
-      setSmoothZoom(false);
-    }, 240);
-  }, []);
-
-  const resetZoom = useCallback(() => {
-    setZoom(INITIAL_ZOOM_STATE);
-    setIsZoomGesturing(false);
-    setSmoothZoom(false);
-  }, []);
-
-  // Animate turn progress from startP -> endP via rAF without React re-renders
   const runTurnTween = useCallback(
     (
       fromP: number,
@@ -337,7 +301,7 @@ export function PageView() {
     [cancelTurnAnimation]
   );
 
-  // Sync activePage changes -> preload target spread -> run realistic turn animation
+  // Sync activePage changes -> preload target spread -> run turn animation
   useEffect(() => {
     if (!cryptoKey || !manifest) return;
 
@@ -346,7 +310,6 @@ export function PageView() {
       return;
     }
 
-    // Interactive swipe already finished its animation and committed this page
     if (commitSyncTargetRef.current === activePage) {
       commitSyncTargetRef.current = null;
       setDisplayedPage(activePage);
@@ -361,7 +324,6 @@ export function PageView() {
       return;
     }
 
-    // Same spread (e.g. jump between left and right page of current spread)
     const sameSpread =
       fromSpread.left === toSpread.left &&
       fromSpread.right === toSpread.right &&
@@ -369,7 +331,6 @@ export function PageView() {
 
     setActiveBubble(null);
     clearHoverTimers();
-    resetZoom();
 
     if (sameSpread) {
       setDisplayedPage(activePage);
@@ -379,7 +340,6 @@ export function PageView() {
 
     const direction: SwipeDirection = activePage > displayedPageRef.current ? 'next' : 'prev';
 
-    // In drawing mode: no page-turn animation
     if (useUiStore.getState().drawingMode) {
       cancelTurnAnimation();
       setTurnSession(null);
@@ -447,11 +407,10 @@ export function PageView() {
     cryptoKey,
     isDouble,
     manifest,
-    resetZoom,
     runTurnTween,
   ]);
 
-  // Load displayed spread & preload adjacent spreads (so interactive swipe has decrypted pages ready)
+  // Aktuellen Spread laden & Nachbar-Spreads vorab entschlüsseln
   useEffect(() => {
     if (!cryptoKey || !manifest || !displayedSpread) return;
     let cancelled = false;
@@ -490,7 +449,6 @@ export function PageView() {
 
         pageCache.preload(manifest, neighbors, cryptoKey, pinned);
 
-        // Also sync any already-cached neighbors into state for immediate interactive curl
         const neighborEntries: Array<readonly [number, CachedPageData]> = [];
         for (const np of neighbors) {
           const cached = pageCache.getCached(np);
@@ -504,7 +462,7 @@ export function PageView() {
                 setPagesData((prev) => ({ ...prev, [np]: data }));
               })
               .catch(() => {
-                // Non-fatal preload error
+                // Nicht-kritischer Preload-Fehler
               });
           }
         }
@@ -544,13 +502,13 @@ export function PageView() {
       if (useUiStore.getState().overlayActive) return;
       const target = getAdjacentPage(availablePages, activePage, isDouble, direction);
       if (target !== null) {
+        hideChromeIfUnlocked();
         setCurrentPage(target);
       }
     },
-    [activePage, availablePages, isDouble, setCurrentPage]
+    [activePage, availablePages, hideChromeIfUnlocked, isDouble, setCurrentPage]
   );
 
-  // Keyboard navigation (disabled when overlayActive)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (useUiStore.getState().overlayActive) return;
@@ -574,66 +532,18 @@ export function PageView() {
         navigate('prev');
       } else if (e.key === 'Home' && availablePages.length > 0) {
         e.preventDefault();
+        hideChromeIfUnlocked();
         setCurrentPage(availablePages[0]);
       } else if (e.key === 'End' && availablePages.length > 0) {
         e.preventDefault();
+        hideChromeIfUnlocked();
         setCurrentPage(availablePages[availablePages.length - 1]);
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [availablePages, navigate, setCurrentPage]);
-
-  // Non-passive wheel (Ctrl+Wheel / Trackpad pinch) & multi-touch touchmove prevention
-  useEffect(() => {
-    const el = stageRef.current;
-    if (!el) return;
-
-    const handleWheel = (e: WheelEvent) => {
-      if (useUiStore.getState().overlayActive) return;
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-
-      const cur = zoomRef.current;
-      const factor = Math.exp(-e.deltaY * 0.004);
-      const focal = toStageCoords(e.clientX, e.clientY);
-      const next = zoomAtPoint(
-        cur,
-        cur.scale * factor,
-        focal.x,
-        focal.y,
-        getBookBounds(),
-        BOOK_MIN_ZOOM,
-        BOOK_MAX_ZOOM
-      );
-
-      setIsZoomGesturing(true);
-      setActiveBubble(null);
-      setZoom(next);
-
-      if (wheelEndTimerRef.current !== null) {
-        window.clearTimeout(wheelEndTimerRef.current);
-      }
-      wheelEndTimerRef.current = window.setTimeout(() => {
-        setIsZoomGesturing(false);
-      }, 150);
-    };
-
-    const handleTouchMove = (e: TouchEvent) => {
-      if (useUiStore.getState().overlayActive) return;
-      if (e.touches.length >= 2) {
-        e.preventDefault();
-      }
-    };
-
-    el.addEventListener('wheel', handleWheel, { passive: false });
-    el.addEventListener('touchmove', handleTouchMove, { passive: false });
-    return () => {
-      el.removeEventListener('wheel', handleWheel);
-      el.removeEventListener('touchmove', handleTouchMove);
-    };
-  }, [getBookBounds, toStageCoords]);
+  }, [availablePages, hideChromeIfUnlocked, navigate, setCurrentPage]);
 
   const handleSelectTerm = useCallback(
     (sentence: Sentence, term: Term, anchorEl: HTMLElement, termKey: string) => {
@@ -651,19 +561,19 @@ export function PageView() {
 
   const handleSelectSentence = useCallback(
     (sentence: Sentence, event: ReactMouseEvent<HTMLElement>) => {
-      if (useUiStore.getState().drawingMode || useUiStore.getState().overlayActive) return;
+      if (
+        suppressClickRef.current ||
+        useUiStore.getState().drawingMode ||
+        useUiStore.getState().overlayActive
+      ) {
+        return;
+      }
 
-      // Allow outer 12% edge taps on the unzoomed spread to turn pages instead of opening sentence bubble
-      if (zoomRef.current.scale <= 1.01) {
-        const spreadEl = event.currentTarget.closest('.book-spread');
-        if (spreadEl) {
-          const rect = spreadEl.getBoundingClientRect();
-          if (rect.width > 0) {
-            const relX = (event.clientX - rect.left) / rect.width;
-            if (resolveEdgeTapDirection(relX) !== null) {
-              return;
-            }
-          }
+      const stageRect = stageRef.current?.getBoundingClientRect();
+      if (stageRect && stageRect.width > 0) {
+        const relX = (event.clientX - stageRect.left) / stageRect.width;
+        if (resolveEdgeTapDirection(relX) !== null) {
+          return;
         }
       }
 
@@ -741,157 +651,83 @@ export function PageView() {
     [clearHoverTimers, lang]
   );
 
+  const releaseCaptureIfNeeded = (target: HTMLElement, pointerId: number, captured: boolean) => {
+    if (!captured) return;
+    try {
+      if (target.hasPointerCapture?.(pointerId)) {
+        target.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // Ignorieren, falls Capture bereits gelöst ist
+    }
+  };
+
   const handlePointerDown = (e: ReactPointerEvent<HTMLElement>) => {
-    if (useUiStore.getState().overlayActive) return;
-    // Never accept pen for reader swipe/zoom/pan
-    if (e.pointerType === 'pen') return;
+    const ui = useUiStore.getState();
+    if (ui.overlayActive || ui.drawingMode) return;
+    if (!isSwipePointerAllowed(e.pointerType)) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
     const target = e.target as HTMLElement | null;
-    if (target?.closest('.zoom-controls, .term-bubble')) return;
+    if (target?.closest('.term-bubble, .stage-nav-btn')) return;
+    if (gestureRef.current !== null) return;
 
-    if (e.pointerType === 'touch') {
-      touchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-
-      // 2-finger pinch-zoom is allowed even in drawingMode
-      if (touchPointersRef.current.size === 2) {
-        const pts = [...touchPointersRef.current.values()];
-        const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-        const mid = toStageCoords((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
-
-        // Cancel any active swipe or single-finger pan
-        if (swipeRef.current?.interactiveStarted) {
-          cancelTurnAnimation();
-          setTurnSession(null);
-        }
-        swipeRef.current = null;
-        panRef.current = null;
-        setActiveBubble(null);
-        setIsZoomGesturing(true);
-
-        pinchRef.current = {
-          startDist: Math.max(1, dist),
-          startScale: zoomRef.current.scale,
-          startMidX: mid.x,
-          startMidY: mid.y,
-          startZoom: zoomRef.current,
-        };
-        return;
-      }
-    }
-
-    const inDrawingMode = useUiStore.getState().drawingMode;
-
-    // 1-finger pan when zoomed (touch allowed in drawingMode too; mouse pan only when not drawing)
-    if (zoomRef.current.scale > 1.01) {
-      if (e.pointerType === 'touch' || !inDrawingMode) {
-        panRef.current = {
-          pointerId: e.pointerId,
-          startX: e.clientX,
-          startY: e.clientY,
-          startTx: zoomRef.current.tx,
-          startTy: zoomRef.current.ty,
-          moved: false,
-        };
-        setIsZoomGesturing(true);
-      }
-      return;
-    }
-
-    // Swipe / tap only outside drawingMode and when not on interactive UI controls
-    if (inDrawingMode) return;
-    if (!isSwipePointerAllowed(e.pointerType)) return;
-    if (target?.closest('button, a, input')) return;
-
-    swipeRef.current = {
+    // Keine Pointer-Capture und kein preventDefault auf pointerdown,
+    // damit normale Klicks/Taps auf Begriffe und Bilder sicher durchlaufen.
+    gestureRef.current = {
       pointerId: e.pointerId,
       pointerType: e.pointerType,
       startX: e.clientX,
       startY: e.clientY,
+      startTime: Date.now(),
       axis: 'pending',
       direction: null,
       interactiveStarted: false,
+      captured: false,
       progress: 0,
       dragY: 0.5,
       samples: [{ x: e.clientX, t: Date.now() }],
+      isInteractiveTarget: Boolean(target?.closest(INTERACTIVE_TAP_SELECTOR)),
+      wasBubbleOpen: activeBubbleRef.current !== null,
     };
   };
 
   const handlePointerMove = (e: ReactPointerEvent<HTMLElement>) => {
-    if (useUiStore.getState().overlayActive || e.pointerType === 'pen') return;
+    const gesture = gestureRef.current;
+    if (!gesture || gesture.pointerId !== e.pointerId) return;
 
-    if (e.pointerType === 'touch' && touchPointersRef.current.has(e.pointerId)) {
-      touchPointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    }
-
-    if (pinchRef.current && touchPointersRef.current.size >= 2) {
-      const pts = [...touchPointersRef.current.values()];
-      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-      const mid = toStageCoords((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
-      const ratio = dist / pinchRef.current.startDist;
-      const targetScale = pinchRef.current.startScale * ratio;
-      const bounds = getBookBounds();
-
-      const anchored = zoomAtPoint(
-        pinchRef.current.startZoom,
-        targetScale,
-        pinchRef.current.startMidX,
-        pinchRef.current.startMidY,
-        bounds,
-        BOOK_MIN_ZOOM,
-        BOOK_MAX_ZOOM
-      );
-      const panned = clampPan(
-        anchored.tx + (mid.x - pinchRef.current.startMidX),
-        anchored.ty + (mid.y - pinchRef.current.startMidY),
-        anchored.scale,
-        bounds
-      );
-      setZoom({ scale: anchored.scale, tx: panned.tx, ty: panned.ty });
+    const ui = useUiStore.getState();
+    if (ui.overlayActive || ui.drawingMode) {
+      releaseCaptureIfNeeded(e.currentTarget, e.pointerId, gesture.captured);
+      gestureRef.current = null;
       return;
     }
 
-    if (panRef.current && panRef.current.pointerId === e.pointerId) {
-      const dx = e.clientX - panRef.current.startX;
-      const dy = e.clientY - panRef.current.startY;
-      if (Math.hypot(dx, dy) > 6) {
-        panRef.current.moved = true;
-      }
-      const pan = clampPan(
-        panRef.current.startTx + dx,
-        panRef.current.startTy + dy,
-        zoomRef.current.scale,
-        getBookBounds()
-      );
-      setZoom((prev) => ({ ...prev, tx: pan.tx, ty: pan.ty }));
-      return;
-    }
+    const dx = e.clientX - gesture.startX;
+    const dy = e.clientY - gesture.startY;
 
-    const swipe = swipeRef.current;
-    if (!swipe || swipe.pointerId !== e.pointerId) return;
-    if (useUiStore.getState().drawingMode || zoomRef.current.scale > 1.01) {
-      swipeRef.current = null;
-      return;
-    }
-
-    const dx = e.clientX - swipe.startX;
-    const dy = e.clientY - swipe.startY;
-
-    if (swipe.axis === 'pending') {
+    if (gesture.axis === 'pending') {
       const axis = classifySwipeAxis(dx, dy);
       if (axis === 'pending') return;
       if (axis === 'vertical') {
-        // Do not intercept vertical gestures
-        swipeRef.current = null;
+        gesture.axis = 'vertical';
         return;
       }
       const selection = window.getSelection?.();
       if (selection && !selection.isCollapsed) {
-        swipeRef.current = null;
+        gestureRef.current = null;
         return;
       }
-      swipe.axis = 'horizontal';
+      gesture.axis = 'horizontal';
+      try {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        gesture.captured = true;
+      } catch {
+        // Synthetische Events in Tests unterstützen ggf. kein setPointerCapture
+      }
     }
+
+    if (gesture.axis !== 'horizontal') return;
 
     const dir: SwipeDirection = dx < 0 ? 'next' : 'prev';
     const currentFromSpread = getSpreadForPage(
@@ -910,9 +746,9 @@ export function PageView() {
       return;
     }
 
-    swipe.samples.push({ x: e.clientX, t: Date.now() });
-    if (swipe.samples.length > 8) {
-      swipe.samples.shift();
+    gesture.samples.push({ x: e.clientX, t: Date.now() });
+    if (gesture.samples.length > 8) {
+      gesture.samples.shift();
     }
 
     const spreadEl = spreadWrapRef.current?.querySelector('.book-spread') ?? spreadWrapRef.current;
@@ -931,11 +767,11 @@ export function PageView() {
         ? Math.min(1, Math.max(0, (e.clientY - spreadRect.top) / spreadRect.height))
         : 0.5;
 
-    swipe.direction = dir;
-    swipe.progress = progress;
-    swipe.dragY = dragY;
+    gesture.direction = dir;
+    gesture.progress = progress;
+    gesture.dragY = dragY;
 
-    if (!swipe.interactiveStarted) {
+    if (!gesture.interactiveStarted) {
       const targetReady = targetSpread.pages.every(
         (p) => pagesDataRef.current[p] !== undefined || pageCache.getCached(p) !== undefined
       );
@@ -946,7 +782,6 @@ export function PageView() {
         return;
       }
 
-      // Ensure cached entries are merged into pagesData before mounting PageTurnStage
       const missingFromState = targetSpread.pages.filter((p) => !pagesDataRef.current[p]);
       if (missingFromState.length > 0) {
         setPagesData((prev) => {
@@ -962,8 +797,9 @@ export function PageView() {
       cancelTurnAnimation();
       setActiveBubble(null);
       clearHoverTimers();
+      hideChromeIfUnlocked();
       animCounterRef.current += 1;
-      swipe.interactiveStarted = true;
+      gesture.interactiveStarted = true;
       setTurnSession({
         id: animCounterRef.current,
         fromSpread: currentFromSpread,
@@ -984,183 +820,114 @@ export function PageView() {
     turnStageRef.current?.setProgress(progress, dragY);
   };
 
-  const handlePointerUpOrCancel = (e: ReactPointerEvent<HTMLElement>) => {
-    if (e.pointerType === 'touch') {
-      touchPointersRef.current.delete(e.pointerId);
-    }
+  const handlePointerUp = (e: ReactPointerEvent<HTMLElement>) => {
+    const gesture = gestureRef.current;
+    if (!gesture || gesture.pointerId !== e.pointerId) return;
+    gestureRef.current = null;
+    releaseCaptureIfNeeded(e.currentTarget, e.pointerId, gesture.captured);
 
-    if (pinchRef.current && touchPointersRef.current.size < 2) {
-      pinchRef.current = null;
-      setIsZoomGesturing(false);
-      suppressClickRef.current = true;
-      window.setTimeout(() => {
-        suppressClickRef.current = false;
-      }, 60);
-    }
+    if (gesture.interactiveStarted && gesture.direction) {
+      suppressClicksBriefly(80);
 
-    if (panRef.current && panRef.current.pointerId === e.pointerId) {
-      const moved = panRef.current.moved;
-      panRef.current = null;
-      setIsZoomGesturing(false);
-      if (moved) {
-        suppressClickRef.current = true;
-        window.setTimeout(() => {
-          suppressClickRef.current = false;
-        }, 60);
-        return;
+      const dir = gesture.direction;
+      const activeTurn = turnSessionRef.current;
+      const velocity = computeVelocity(gesture.samples);
+      const shouldCommit =
+        activeTurn !== null &&
+        shouldCommitSwipe({
+          progress: gesture.progress,
+          velocityPxPerMs: velocity,
+          direction: dir,
+        });
+
+      if (shouldCommit && activeTurn) {
+        const remaining = Math.max(0, 1 - gesture.progress);
+        const duration = prefersReducedMotion()
+          ? REDUCED_MOTION_DURATION_MS
+          : Math.max(180, remaining * TURN_DURATION_MS);
+        const targetPage = activeTurn.targetPage;
+        runTurnTween(gesture.progress, 1, duration, gesture.dragY, () => {
+          commitSyncTargetRef.current = targetPage;
+          setDisplayedPage(targetPage);
+          setTurnSession(null);
+          hideChromeIfUnlocked();
+          setCurrentPage(targetPage);
+        });
+      } else {
+        const duration = Math.max(160, gesture.progress * 420);
+        runTurnTween(gesture.progress, 0, duration, gesture.dragY, () => {
+          setTurnSession(null);
+        });
       }
+      return;
     }
 
-    const swipe = swipeRef.current;
-    if (swipe && swipe.pointerId === e.pointerId) {
-      swipeRef.current = null;
-
-      if (swipe.interactiveStarted && swipe.direction) {
-        suppressClickRef.current = true;
-        window.setTimeout(() => {
-          suppressClickRef.current = false;
-        }, 80);
-
-        const dir = swipe.direction;
-        const activeTurn = turnSessionRef.current;
-        const velocity = computeVelocity(swipe.samples);
-        const shouldCommit =
-          e.type !== 'pointercancel' &&
-          activeTurn !== null &&
-          shouldCommitSwipe({
-            progress: swipe.progress,
-            velocityPxPerMs: velocity,
-            direction: dir,
-          });
-
-        if (shouldCommit && activeTurn) {
-          const remaining = Math.max(0, 1 - swipe.progress);
-          const duration = prefersReducedMotion()
-            ? REDUCED_MOTION_DURATION_MS
-            : Math.max(180, remaining * TURN_DURATION_MS);
-          const targetPage = activeTurn.targetPage;
-          runTurnTween(swipe.progress, 1, duration, swipe.dragY, () => {
-            commitSyncTargetRef.current = targetPage;
-            setDisplayedPage(targetPage);
-            setTurnSession(null);
-            setCurrentPage(targetPage);
-          });
-        } else {
-          const duration = Math.max(160, swipe.progress * 420);
-          runTurnTween(swipe.progress, 0, duration, swipe.dragY, () => {
-            setTurnSession(null);
-          });
-        }
-        return;
-      }
-
-      // Fallback non-interactive horizontal swipe if target spread was still decrypting
-      if (
-        e.type !== 'pointercancel' &&
-        swipe.axis === 'horizontal' &&
-        swipe.direction &&
-        !useUiStore.getState().drawingMode
-      ) {
-        const velocity = computeVelocity(swipe.samples);
-        if (
-          shouldCommitSwipe({
-            progress: swipe.progress,
-            velocityPxPerMs: velocity,
-            direction: swipe.direction,
-          })
-        ) {
-          suppressClickRef.current = true;
-          window.setTimeout(() => {
-            suppressClickRef.current = false;
-          }, 60);
-          navigate(swipe.direction);
-          return;
-        }
-      }
-    }
-
-    // Double-tap zoom (only in reading mode, not on outer 12% edges when unzoomed, not on images/controls)
     if (
-      e.type === 'pointerup' &&
-      !useUiStore.getState().drawingMode &&
-      !useUiStore.getState().overlayActive &&
-      isSwipePointerAllowed(e.pointerType)
+      gesture.axis === 'horizontal' &&
+      gesture.direction &&
+      !useUiStore.getState().drawingMode
     ) {
-      const target = e.target as HTMLElement | null;
+      const velocity = computeVelocity(gesture.samples);
       if (
-        !target?.closest(
-          '.book-term, .term-bubble, button, a, input, .zoom-controls, .page-image-block'
-        )
+        shouldCommitSwipe({
+          progress: gesture.progress,
+          velocityPxPerMs: velocity,
+          direction: gesture.direction,
+        })
       ) {
-        const now = Date.now();
-        const prevTap = lastTapRef.current;
-        const spreadRect = spreadWrapRef.current?.getBoundingClientRect();
-        const relX =
-          spreadRect && spreadRect.width > 0
-            ? (e.clientX - spreadRect.left) / spreadRect.width
-            : 0.5;
-        const isEdge = zoomRef.current.scale <= 1.01 && resolveEdgeTapDirection(relX) !== null;
+        suppressClicksBriefly(80);
+        navigate(gesture.direction);
+      }
+      return;
+    }
 
-        if (
-          !isEdge &&
-          prevTap &&
-          now - prevTap.time <= 300 &&
-          Math.hypot(e.clientX - prevTap.x, e.clientY - prevTap.y) <= 28
-        ) {
-          lastTapRef.current = null;
-          suppressClickRef.current = true;
-          window.setTimeout(() => {
-            suppressClickRef.current = false;
-          }, 80);
+    if (gesture.axis === 'pending') {
+      if (gesture.wasBubbleOpen) {
+        return;
+      }
+      const ui = useUiStore.getState();
+      if (ui.drawingMode || ui.overlayActive) {
+        return;
+      }
 
-          const tapPt = toStageCoords(e.clientX, e.clientY);
-          triggerSmoothZoom();
-          setActiveBubble(null);
-          setZoom((cur) =>
-            cur.scale > 1.15
-              ? INITIAL_ZOOM_STATE
-              : zoomCenteredOnPoint(
-                  cur,
-                  BOOK_DOUBLE_TAP_ZOOM,
-                  tapPt.x,
-                  tapPt.y,
-                  getBookBounds(),
-                  BOOK_MIN_ZOOM,
-                  BOOK_MAX_ZOOM
-                )
-          );
-          return;
-        }
+      const stageRect = stageRef.current?.getBoundingClientRect();
+      const width =
+        (stageRect && stageRect.width > 0 ? stageRect.width : 0) ||
+        stageRef.current?.clientWidth ||
+        window.innerWidth ||
+        800;
+      const left = stageRect ? stageRect.left : 0;
+      const relX = (e.clientX - left) / width;
 
-        if (!isEdge) {
-          lastTapRef.current = { time: now, x: e.clientX, y: e.clientY };
-        }
+      const action = evaluateTap({
+        dx: e.clientX - gesture.startX,
+        dy: e.clientY - gesture.startY,
+        durationMs: Date.now() - gesture.startTime,
+        relX,
+        isInteractiveTarget: gesture.isInteractiveTarget,
+      });
+
+      if (action === 'prev' || action === 'next') {
+        suppressClicksBriefly(80);
+        navigate(action);
+      } else if (action === 'toggle-chrome') {
+        suppressClicksBriefly(80);
+        ui.toggleChromeVisible();
       }
     }
   };
 
-  const handleSpreadClick = (e: ReactMouseEvent<HTMLDivElement>) => {
-    if (
-      suppressClickRef.current ||
-      useUiStore.getState().drawingMode ||
-      useUiStore.getState().overlayActive ||
-      zoomRef.current.scale > 1.01
-    ) {
-      return;
-    }
+  const handlePointerCancel = (e: ReactPointerEvent<HTMLElement>) => {
+    const gesture = gestureRef.current;
+    if (!gesture || gesture.pointerId !== e.pointerId) return;
+    gestureRef.current = null;
+    releaseCaptureIfNeeded(e.currentTarget, e.pointerId, gesture.captured);
 
-    const target = e.target as HTMLElement | null;
-    if (target?.closest('.book-term, .term-bubble, button, a, input, .zoom-controls')) return;
-
-    const selection = window.getSelection?.();
-    if (selection && !selection.isCollapsed) return;
-
-    const rect = e.currentTarget.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const relX = (e.clientX - rect.left) / rect.width;
-    const dir = resolveEdgeTapDirection(relX);
-    if (dir) {
-      navigate(dir);
+    if (gesture.interactiveStarted) {
+      const duration = Math.max(160, gesture.progress * 420);
+      runTurnTween(gesture.progress, 0, duration, gesture.dragY, () => {
+        setTurnSession(null);
+      });
     }
   };
 
@@ -1183,21 +950,6 @@ export function PageView() {
     'book-spread',
     renderAsDouble ? 'book-spread--double' : 'book-spread--single',
   ].join(' ');
-
-  const zoomWrapClasses = [
-    'book-zoom-wrap',
-    isZoomGesturing ? 'book-zoom-wrap--gesturing' : '',
-    smoothZoom ? 'book-zoom-wrap--smooth' : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
-
-  const zoomStyle: CSSProperties =
-    zoom.scale > 1.001 || zoom.tx !== 0 || zoom.ty !== 0
-      ? {
-          transform: `translate3d(${zoom.tx}px, ${zoom.ty}px, 0) scale(${zoom.scale})`,
-        }
-      : {};
 
   const renderSlot = (pageNum: number | null, slotSide: 'left' | 'right' | 'single') => {
     if (pageNum === null) {
@@ -1248,16 +1000,49 @@ export function PageView() {
   return (
     <main
       ref={stageRef}
-      className={zoom.scale > 1.01 ? 'reader-stage reader-stage--zoomed' : 'reader-stage'}
+      className={drawingMode ? 'reader-stage reader-stage--drawing' : 'reader-stage'}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUpOrCancel}
-      onPointerCancel={handlePointerUpOrCancel}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
     >
       {pageNotice && (
         <div className="page-notice" role="status" aria-live="polite">
           {pageNotice}
         </div>
+      )}
+
+      {!drawingMode && (
+        <>
+          <button
+            type="button"
+            className="stage-nav-btn stage-nav-btn--prev"
+            aria-label={t.prevPage}
+            title={t.prevPage}
+            disabled={prevPage === null}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              navigate('prev');
+            }}
+          >
+            <IconChevronLeft size={22} />
+          </button>
+          <button
+            type="button"
+            className="stage-nav-btn stage-nav-btn--next"
+            aria-label={t.nextPage}
+            title={t.nextPage}
+            disabled={nextPage === null}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              navigate('next');
+            }}
+          >
+            <IconChevronRight size={22} />
+          </button>
+        </>
       )}
 
       {loading && Object.keys(pagesData).length === 0 ? (
@@ -1279,11 +1064,10 @@ export function PageView() {
           initialDragY={turnSession.initialDragY}
         />
       ) : (
-        <div ref={spreadWrapRef} className={zoomWrapClasses} style={zoomStyle}>
+        <div ref={spreadWrapRef} className="book-spread-wrap">
           <div
             className={spreadClasses}
             style={{ '--page-aspect': String(aspect) } as CSSProperties}
-            onClick={handleSpreadClick}
           >
             {renderAsDouble ? (
               <>
@@ -1296,27 +1080,6 @@ export function PageView() {
           </div>
         </div>
       )}
-
-      <ZoomControls
-        scale={zoom.scale}
-        lang={lang}
-        onZoomIn={() => {
-          triggerSmoothZoom();
-          setZoom((cur) =>
-            stepZoom(cur, BOOK_ZOOM_STEP, getBookBounds(), BOOK_MIN_ZOOM, BOOK_MAX_ZOOM)
-          );
-        }}
-        onZoomOut={() => {
-          triggerSmoothZoom();
-          setZoom((cur) =>
-            stepZoom(cur, -BOOK_ZOOM_STEP, getBookBounds(), BOOK_MIN_ZOOM, BOOK_MAX_ZOOM)
-          );
-        }}
-        onFit={() => {
-          triggerSmoothZoom();
-          setZoom(INITIAL_ZOOM_STATE);
-        }}
-      />
 
       <TermBubble
         active={activeBubble}

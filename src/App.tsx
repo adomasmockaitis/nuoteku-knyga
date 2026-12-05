@@ -9,6 +9,7 @@ import { PrintModal } from './features/print/PrintModal';
 import { TocPanel } from './features/toc/TocPanel';
 import { UI_STRINGS } from './i18n';
 import { NotesLayer } from './notes/NotesLayer';
+import { NotesToolbar } from './notes/NotesToolbar';
 import { useNotesStore } from './notes/useNotesStore';
 import { useAppStore } from './store/useAppStore';
 import './styles/features.css';
@@ -88,6 +89,7 @@ export function App() {
         backupNotice={backupNotice}
       />
       <PageView />
+      <NotesToolbar />
       <TocPanel open={tocOpen} onClose={() => setTocOpen(false)} />
       <PrintModal
         open={printOpen}

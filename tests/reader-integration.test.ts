@@ -68,12 +68,28 @@ const MOCK_PAGES: Record<number, { page: BookPage; assetUrls: Record<string, str
   42: { page: SAMPLE_PAGE_42, assetUrls: {} },
 };
 
+function mockStageRect(el: HTMLElement, width = 800, height = 1000) {
+  vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+    left: 0,
+    top: 0,
+    right: width,
+    bottom: height,
+    width,
+    height,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  });
+}
+
 beforeEach(() => {
   useUiStore.setState({
     drawingMode: false,
     overlayActive: false,
     pageOverlay: null,
     pageUnderlay: null,
+    chromeVisible: true,
+    chromeLocked: false,
   });
 
   useAppStore.setState({
@@ -142,8 +158,8 @@ describe('BookPageRenderer pageUnderlay & pageOverlay', () => {
   });
 });
 
-describe('PageView Schnittstelle, Blättern, Zoom und Lightbox', () => {
-  it('unterbindet Blättern, Bild-Lupe und Doppeltipp-Zoom im drawingMode', async () => {
+describe('PageView Gesten, Touch-Taps und Lightbox', () => {
+  it('unterbindet Blättern und Bild-Lupe im drawingMode', async () => {
     useUiStore.setState({ drawingMode: true });
 
     const { container } = render(React.createElement(PageView));
@@ -152,50 +168,26 @@ describe('PageView Schnittstelle, Blättern, Zoom und Lightbox', () => {
     });
 
     const stage = container.querySelector('main.reader-stage') as HTMLElement;
-    const spread = container.querySelector('.book-spread') as HTMLElement;
-    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
-      left: 0,
-      top: 0,
-      right: 800,
-      bottom: 1000,
-      width: 800,
-      height: 1000,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
-    vi.spyOn(spread, 'getBoundingClientRect').mockReturnValue({
-      left: 0,
-      top: 0,
-      right: 800,
-      bottom: 1000,
-      width: 800,
-      height: 1000,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
+    mockStageRect(stage);
 
-    // Horizontal swipe in drawingMode must NOT turn page
+    // Wischen im Zeichenmodus blättert nicht um
     fireEvent.pointerDown(stage, { pointerId: 1, pointerType: 'touch', clientX: 600, clientY: 400 });
     fireEvent.pointerMove(stage, { pointerId: 1, pointerType: 'touch', clientX: 150, clientY: 405 });
     fireEvent.pointerUp(stage, { pointerId: 1, pointerType: 'touch', clientX: 150, clientY: 405 });
     expect(useAppStore.getState().currentPage).toBe(40);
 
-    // Outer 12% edge tap in drawingMode must NOT turn page
-    fireEvent.click(spread, { clientX: 760, clientY: 400 });
+    // Rand-Tap (touch) im Zeichenmodus blättert nicht um
+    fireEvent.pointerDown(stage, { pointerId: 2, pointerType: 'touch', clientX: 760, clientY: 400 });
+    fireEvent.pointerUp(stage, { pointerId: 2, pointerType: 'touch', clientX: 760, clientY: 400 });
     expect(useAppStore.getState().currentPage).toBe(40);
 
-    // Clicking image in drawingMode must NOT open lightbox
+    // Bild antippen im Zeichenmodus öffnet keine Lupe
     const imgBlock = container.querySelector('.page-image-block') as HTMLElement;
+    fireEvent.pointerDown(imgBlock, { pointerId: 3, pointerType: 'touch', clientX: 200, clientY: 300 });
+    fireEvent.pointerUp(imgBlock, { pointerId: 3, pointerType: 'touch', clientX: 200, clientY: 300 });
     fireEvent.click(imgBlock);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(useUiStore.getState().overlayActive).toBe(false);
-
-    // Double tap in drawingMode must NOT zoom
-    fireEvent.pointerUp(stage, { pointerId: 2, pointerType: 'touch', clientX: 400, clientY: 400 });
-    fireEvent.pointerUp(stage, { pointerId: 2, pointerType: 'touch', clientX: 400, clientY: 400 });
-    expect(container.querySelector('.zoom-controls')).toBeNull();
   });
 
   it('ignoriert Tastatur-Blättern wenn overlayActive true ist', async () => {
@@ -209,18 +201,59 @@ describe('PageView Schnittstelle, Blättern, Zoom und Lightbox', () => {
     expect(useAppStore.getState().currentPage).toBe(40);
   });
 
-  it('öffnet Bild-Lightbox mit DE/LT Labels & Caption, setzt overlayActive und schließt per Esc', async () => {
+  it('blättert bei Touch-Tap (pointerType touch) an den rechten/linken Rand und schaltet Leiste in der Mitte um', async () => {
+    const setPageSpy = vi.spyOn(useAppStore.getState(), 'setCurrentPage');
+    const { container } = render(React.createElement(PageView));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const stage = container.querySelector('main.reader-stage') as HTMLElement;
+    mockStageRect(stage, 1000, 800);
+
+    // Tap in die Mitte -> blendet Leiste aus
+    expect(useUiStore.getState().chromeVisible).toBe(true);
+    fireEvent.pointerDown(stage, { pointerId: 10, pointerType: 'touch', clientX: 500, clientY: 400 });
+    fireEvent.pointerUp(stage, { pointerId: 10, pointerType: 'touch', clientX: 502, clientY: 401 });
+    expect(useUiStore.getState().chromeVisible).toBe(false);
+    expect(setPageSpy).not.toHaveBeenCalled();
+
+    // Tap auf rechten Rand (äußere 18 %) -> blättert auf Seite 41
+    fireEvent.pointerDown(stage, { pointerId: 11, pointerType: 'touch', clientX: 900, clientY: 400 });
+    fireEvent.pointerUp(stage, { pointerId: 11, pointerType: 'touch', clientX: 900, clientY: 400 });
+    expect(setPageSpy).toHaveBeenCalledWith(41);
+    expect(useAppStore.getState().currentPage).toBe(41);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Tap auf linken Rand -> blättert zurück auf Seite 40
+    fireEvent.pointerDown(stage, { pointerId: 12, pointerType: 'touch', clientX: 80, clientY: 400 });
+    fireEvent.pointerUp(stage, { pointerId: 12, pointerType: 'touch', clientX: 80, clientY: 400 });
+    expect(setPageSpy).toHaveBeenCalledWith(40);
+    expect(useAppStore.getState().currentPage).toBe(40);
+  });
+
+  it('öffnet Bild-Lightbox per Touch-Tap ohne Bewegung (auch ohne click), setzt overlayActive und schließt per Esc', async () => {
     useAppStore.setState({ lang: 'lt', translateLabels: true });
     const { container } = render(React.createElement(PageView));
     await act(async () => {
       await Promise.resolve();
     });
 
+    const stage = container.querySelector('main.reader-stage') as HTMLElement;
+    mockStageRect(stage, 1000, 800);
+
     const imgBlock = container.querySelector('.page-image-block') as HTMLElement;
     expect(imgBlock.getAttribute('role')).toBe('button');
 
-    fireEvent.click(imgBlock);
+    // Touch-Tap nur per pointerDown + pointerUp (wie auf Android bei fehlendem synthetischen click)
+    fireEvent.pointerDown(imgBlock, { pointerId: 21, pointerType: 'touch', clientX: 100, clientY: 300 });
+    fireEvent.pointerUp(imgBlock, { pointerId: 21, pointerType: 'touch', clientX: 101, clientY: 301 });
 
+    // Kein Umblättern ausgelöst, aber Lightbox offen
+    expect(useAppStore.getState().currentPage).toBe(40);
     expect(useUiStore.getState().overlayActive).toBe(true);
     const dialog = screen.getByRole('dialog');
     expect(dialog.classList.contains('image-lightbox')).toBe(true);
@@ -232,24 +265,6 @@ describe('PageView Schnittstelle, Blättern, Zoom und Lightbox', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(useUiStore.getState().overlayActive).toBe(false);
-  });
-
-  it('zeigt Zoom-Buttons beim Zoomen (Strg+Mausrad) und setzt per Einpassen zurück', async () => {
-    const { container } = render(React.createElement(PageView));
-    await act(async () => {
-      await Promise.resolve();
-    });
-
-    const stage = container.querySelector('main.reader-stage') as HTMLElement;
-    expect(container.querySelector('.zoom-controls')).toBeNull();
-
-    // Ctrl + Wheel zoom in
-    fireEvent.wheel(stage, { deltaY: -180, ctrlKey: true, clientX: 400, clientY: 300 });
-    expect(container.querySelector('.zoom-controls')).not.toBeNull();
-
-    const fitBtn = screen.getByRole('button', { name: 'Einpassen' });
-    fireEvent.click(fitBtn);
-    expect(container.querySelector('.zoom-controls')).toBeNull();
   });
 
   it('blättert bei horizontalem Wischen >30% und ruft Page-Layer in der Animation auf', async () => {
@@ -275,19 +290,8 @@ describe('PageView Schnittstelle, Blättern, Zoom und Lightbox', () => {
 
     const stage = container.querySelector('main.reader-stage') as HTMLElement;
     const spread = container.querySelector('.book-spread') as HTMLElement;
-    vi.spyOn(spread, 'getBoundingClientRect').mockReturnValue({
-      left: 0,
-      top: 0,
-      right: 500,
-      bottom: 700,
-      width: 500,
-      height: 700,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    });
+    mockStageRect(spread, 500, 700);
 
-    // Swipe left 200px on 500px width -> 40% (> 30% threshold) -> advances to page 41
     fireEvent.pointerDown(stage, { pointerId: 1, pointerType: 'touch', clientX: 400, clientY: 300 });
     fireEvent.pointerMove(stage, { pointerId: 1, pointerType: 'touch', clientX: 200, clientY: 302 });
     expect(container.querySelector('.page-turn-stage')).not.toBeNull();
@@ -301,5 +305,34 @@ describe('PageView Schnittstelle, Blättern, Zoom und Lightbox', () => {
     expect(underlaySpy).toHaveBeenCalledWith(41);
     expect(overlaySpy).toHaveBeenCalledWith(40);
     expect(overlaySpy).toHaveBeenCalledWith(41);
+  });
+
+  it('federt bei pointercancel während horizontalem Wischen zurück und blättert nicht um', async () => {
+    let rafId = 0;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafId += 1;
+      cb((typeof performance !== 'undefined' ? performance.now() : Date.now()) + 10000);
+      return rafId;
+    });
+
+    const { container } = render(React.createElement(PageView));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const stage = container.querySelector('main.reader-stage') as HTMLElement;
+    const spread = container.querySelector('.book-spread') as HTMLElement;
+    mockStageRect(spread, 500, 700);
+
+    fireEvent.pointerDown(stage, { pointerId: 5, pointerType: 'touch', clientX: 400, clientY: 300 });
+    fireEvent.pointerMove(stage, { pointerId: 5, pointerType: 'touch', clientX: 150, clientY: 302 });
+    expect(container.querySelector('.page-turn-stage')).not.toBeNull();
+
+    await act(async () => {
+      fireEvent.pointerCancel(stage, { pointerId: 5, pointerType: 'touch', clientX: 150, clientY: 302 });
+    });
+
+    expect(useAppStore.getState().currentPage).toBe(40);
+    expect(container.querySelector('.page-turn-stage')).toBeNull();
   });
 });

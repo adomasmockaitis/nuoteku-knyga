@@ -27,6 +27,10 @@ export interface UiStrings {
   layoutSingle: string;
   layoutDouble: string;
   settings: string;
+  appearanceLabel: string;
+  moreButton: string;
+  done: string;
+  goToSubmit: string;
   themeLabel: string;
   translateLabels: string;
   wholeSentence: string;
@@ -123,11 +127,15 @@ export const UI_STRINGS: Record<Language, UiStrings> = {
       `Seite ${requested} nicht vorhanden – springe zu Seite ${target}.`,
     layoutLabel: 'Seitenlayout',
     layoutAuto: 'Auto',
-    layoutSingle: '1 Seite',
-    layoutDouble: '2 Seiten',
+    layoutSingle: 'Einzel',
+    layoutDouble: 'Doppel',
     settings: 'Einstellungen',
+    appearanceLabel: 'Darstellung',
+    moreButton: 'Mehr',
+    done: 'Fertig',
+    goToSubmit: 'Los',
     themeLabel: 'Darstellung',
-    translateLabels: 'Beschriftungen übersetzen',
+    translateLabels: 'Beschriftungen in Zeichnungen übersetzen',
     wholeSentence: 'Ganzer Satz',
     hideSentence: 'Satz ausblenden',
     closeBubble: 'Schließen',
@@ -137,7 +145,7 @@ export const UI_STRINGS: Record<Language, UiStrings> = {
       sepia: 'Sepia',
       dark: 'Dunkel',
     },
-    tocButton: 'Inhalt & Lesezeichen',
+    tocButton: 'Inhalt',
     drawingMode: 'S-Pen-Notizen',
     bookmarkAdd: 'Lesezeichen setzen',
     bookmarkRemove: 'Lesezeichen entfernen',
@@ -178,8 +186,8 @@ export const UI_STRINGS: Record<Language, UiStrings> = {
     removeBookmark: 'Lesezeichen entfernen',
     closePanel: 'Schließen',
     backupSection: 'Sicherung (Notizen & Einstellungen)',
-    backupExport: 'Exportieren',
-    backupImport: 'Importieren',
+    backupExport: 'Notizen exportieren',
+    backupImport: 'Notizen importieren',
     backupExportDone: 'Backup-Datei wurde heruntergeladen.',
     backupPreviewTitle: 'Backup importieren',
     backupExportedAt: 'Exportiert am',
@@ -242,9 +250,13 @@ export const UI_STRINGS: Record<Language, UiStrings> = {
       `Puslapis ${requested} dar neįtrauktas – peršokama į ${target}.`,
     layoutLabel: 'Puslapių išdėstymas',
     layoutAuto: 'Auto',
-    layoutSingle: '1 psl.',
-    layoutDouble: '2 psl.',
+    layoutSingle: 'Vienas',
+    layoutDouble: 'Du',
     settings: 'Nustatymai',
+    appearanceLabel: 'Išvaizda',
+    moreButton: 'Daugiau',
+    done: 'Atlikta',
+    goToSubmit: 'Eiti',
     themeLabel: 'Tema',
     translateLabels: 'Versti brėžinių užrašus',
     wholeSentence: 'Visas sakinys',
@@ -256,7 +268,7 @@ export const UI_STRINGS: Record<Language, UiStrings> = {
       sepia: 'Sepija',
       dark: 'Tamsi',
     },
-    tocButton: 'Turinys ir žymės',
+    tocButton: 'Turinys',
     drawingMode: 'S-Pen užrašai',
     bookmarkAdd: 'Pridėti žymę',
     bookmarkRemove: 'Pašalinti žymę',
@@ -297,8 +309,8 @@ export const UI_STRINGS: Record<Language, UiStrings> = {
     removeBookmark: 'Pašalinti žymę',
     closePanel: 'Uždaryti',
     backupSection: 'Atsarginė kopija (užrašai ir nustatymai)',
-    backupExport: 'Eksportuoti',
-    backupImport: 'Importuoti',
+    backupExport: 'Eksportuoti užrašus',
+    backupImport: 'Importuoti užrašus',
     backupExportDone: 'Atsarginės kopijos failas atsisiųstas.',
     backupPreviewTitle: 'Importuoti atsarginę kopiją',
     backupExportedAt: 'Eksportuota',
